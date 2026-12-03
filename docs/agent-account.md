@@ -105,6 +105,22 @@ generalised from the live one. Its shape:
 - `apt-get install` by package name is still one step from root by
   construction: a package's maintainer scripts run as root. Nothing else
   on the list installs or starts what root runs.
+- Installing by name a package that is not installed yet marks it
+  manual, and autoremove leaves manual packages alone: when you request a
+  package, apt marks it manually installed and what it pulls in as
+  automatic (apt-mark(8), apt 2.8.4, read 2026-12-03). Here a run that
+  named seven new kernel packages left all seven in `apt-mark
+  showmanual` until the operator ran `apt-mark auto` on them, while each
+  already-installed library it upgraded by name kept its automatic mark
+  (Ubuntu 24.04, apt 2.8.4ubuntu0.1, measured 2026-11-29). So name only
+  packages that already have an installed version (an `Inst` line of
+  `apt-get -s full-upgrade` whose third field starts with `[`), diff what
+  that by-name install would pull in against the full plan with
+  `apt-get -s` before running it, and diff `apt-mark showmanual` before
+  and after. That method was exercised once, on a plan of 27 upgrades and
+  no new package. *Hypothesis, not yet seen:* on a plan with a new
+  kernel, the new packages come in through the upgraded metapackages and
+  are marked automatic; the two diffs show whether they did.
 
 **The first version of this file was wrong four ways**, and a cold review
 of this page found it by reading the regular expressions, not the
@@ -174,6 +190,14 @@ An installer or an update script the operator runs by hand under `sudo`
 from the agent's checkout is still an agent-owned file running as root.
 That is a deliberate exception, and it has a condition: the operator reads
 it, or diffs it against the commit that was reviewed, before running it.
+
+A block of commands the agent writes for the operator to paste goes
+whole inside a host check: `if [ "$(hostname)" = <host> ]; then ...;
+else echo "WRONG HOST: $(hostname), nothing run"; fi`. A check of the
+form `[ "$(hostname)" = <host> ] && id -un` gates only `id -un`, and here
+blocks pasted on the wrong machine ran on past it
+([incidents](incidents.md)). One block per decision: what the operator
+must read before going on ends it.
 
 ## Moving an existing install
 

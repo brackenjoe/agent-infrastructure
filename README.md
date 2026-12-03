@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are thirty-nine failures from eleven weeks,
-thirty-seven of them with the rule they produced.
+[incidents](docs/incidents.md) are forty failures from twelve weeks,
+thirty-eight of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -184,8 +184,9 @@ The starter is what the cloud walkthrough installs. As it grows:
   record, a relative link is broken, a shell script has a lint warning, a
   worktree sat idle for a day, a captured config file differs from the
   live one, the installed sudo rules differ from their source, the
-  permission check has not run since the last Claude Code update, or
-  anything untracked sits at the repo root. It is tied to our layout and
+  permission check has not run since the last Claude Code update, an
+  open-items heading ("Not done", "Still open", "Open items") sits in a
+  docs file the list tool does not read, or anything untracked sits at the repo root. It is tied to our layout and
   not published; the list is the point. Run
   [`tools/check-permissions.sh`](tools/check-permissions.sh) after each
   Claude Code update; it reports a Bash write to an agent file as `OPEN`
@@ -394,7 +395,9 @@ user split moved them onto this table.
   in one place; `--untagged` lists items that name no trigger or owner
   (pass `--owner NAME` for a person who owns items), and `--stale` items
   that read as already done. Word checks: it finds candidates, a person
-  decides
+  decides. It reads only READMEs, so the repo check fails on an
+  open-items heading in another Markdown file under the work and docs
+  folders (changelogs excepted)
 - `tools/security-audit-*` and `tools/test-security-audit-run.sh`: the harness that runs
   cloudflare/security-audit-skill with the target's code under an
   OS-enforced sandbox (bubblewrap and a systemd user scope), and the step
