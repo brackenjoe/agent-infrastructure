@@ -11,7 +11,8 @@ do not copy its `Protect*` and `Private*` lines into a user unit and
 count on them, since there some were accepted and not applied, and
 others stopped the unit from starting
 ([the agent server](../docs/agent-server.md), lessons). MIT, like the
-rest of the code here.
+rest of the code here. `data-space` and its two units come from another
+host of the same setup, with its hard-coded mount path replaced by the template instance.
 
 | File | Goes to | Does |
 |---|---|---|
@@ -24,6 +25,10 @@ rest of the code here.
 | `10-hardening.conf` | `/etc/ssh/sshd_config.d/` | no password or root logins, no agent or TCP forwarding; sorts before `50-cloud-init.conf`, whose `yes` would otherwise win |
 | `failed-marker@.service` | `/etc/systemd/system/` | a hardened oneshot: when a unit that names it in `OnFailure=` fails, it writes the time into `/var/lib/fleet/failed/<unit>`; it sends no notification and holds no credential, so give the agent a check that lists that directory (in its status script, or a rule in `CLAUDE.md`), and it removes a marker once it has recorded the failure |
 | `failed-marker.tmpfiles.conf` | `/etc/tmpfiles.d/failed-marker.conf` | creates that directory, 0775 root:claude, so the agent's account can delete a marker without sudo |
+| `data-space` | `/usr/local/sbin/`, mode 0755, root | exits 0 if a mount point is under a percent-used threshold, 1 at or over it, 2 on error; it counts root-reserved blocks as used, so on ext4 (5 % reserved by default) it can read higher than `df`, and refuses a path that is not a separate mounted filesystem |
+| `data-space@.service` | `/etc/systemd/system/` | a hardened oneshot that runs `data-space` on one volume; the instance is the mount path, `systemd-escape --path /srv/data` gives `srv-data`; the threshold is 80 unless a drop-in sets `DATA_SPACE_THRESHOLD` |
+| `data-space@.timer` | `/etc/systemd/system/` | starts that service 10 minutes after boot and every 5 minutes after |
+| `test-data-space.sh` | run in place | offline test of the script; stubs `df`, `mountpoint` and `stat` and contacts nothing; the units are only linted |
 
 **As the operator, root** (`sudo -s`; the agent's account has no password
 and none of this is on its allowlist):
@@ -47,6 +52,27 @@ unattended upgrade), a drop-in named after the full unit, suffix included, for e
 
 then `systemd-tmpfiles --create /etc/tmpfiles.d/failed-marker.conf` and
 `systemctl daemon-reload`. `systemctl show -p OnFailure <unit>` proves it took.
+
+To watch a volume's space, install `data-space`, `data-space@.service` and
+`data-space@.timer`, and add the failed-marker drop-in above for
+`data-space@.service`. A drop-in on the template covers every instance.
+Then, for `/srv/data`:
+
+    systemctl daemon-reload && systemctl enable --now "data-space@$(systemd-escape --path /srv/data).timer"
+    systemctl start "data-space@$(systemd-escape --path /srv/data).service"
+    journalctl -u "data-space@$(systemd-escape --path /srv/data).service" -t data-space -n 1
+
+The journal line says how full the volume is and whether it is over. To
+change the threshold for one volume, make that instance's drop-in directory:
+
+    mkdir -p "/etc/systemd/system/data-space@$(systemd-escape --path /srv/data).service.d"
+
+and put `threshold.conf` in it:
+
+    [Service]
+    Environment=DATA_SPACE_THRESHOLD=90
+
+then `systemctl daemon-reload`; `systemctl show -p Environment "data-space@$(systemd-escape --path /srv/data).service"` proves it took.
 
 **As the agent** (`sudo -iu claude`, then
 `export XDG_RUNTIME_DIR=/run/user/$(id -u)` so `systemctl --user` has a

@@ -1,0 +1,46 @@
+[Unit]
+Description=Check volume %f is under its space threshold
+# Template: the instance is the mount path, systemd-escaped:
+# `systemd-escape --path /srv/data` gives srv-data, the instance that
+# checks /srv/data. %f is the unescaped instance with its
+# leading /, see systemd.unit(5).
+# The threshold is 80 % unless a drop-in changes it: a file
+# data-space@.service.d/threshold.conf (or one per instance) holding
+# [Service] and Environment=DATA_SPACE_THRESHOLD=N.
+# On failure a marker can be written through a drop-in
+# data-space@.service.d/failed-marker.conf holding [Unit] and
+# OnFailure=failed-marker@%n.service (see failed-marker@.service in this
+# directory). OnFailure= is deliberately not in this file.
+# /home, /root and /run/user are visible read-only (ProtectHome=read-only).
+
+[Service]
+Type=oneshot
+Environment=DATA_SPACE_THRESHOLD=80
+ExecStart=/usr/local/sbin/data-space --path %f --threshold ${DATA_SPACE_THRESHOLD}
+TimeoutStartSec=30s
+
+DynamicUser=yes
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+PrivateNetwork=true
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=

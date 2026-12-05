@@ -1,0 +1,13 @@
+[Unit]
+Description=Check volume %f space every 5 minutes
+# 5 minutes so a short spell above the threshold (for example before an
+# hourly cleanup job evicts) is not missed. OnBootSec=10min gives services
+# that start at boot room to settle before the first check.
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

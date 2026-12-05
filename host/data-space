@@ -1,0 +1,101 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Joe Fernandez
+#
+# data-space: is a volume under a space threshold? Installed to
+# /usr/local/sbin/data-space and run by data-space@<path>.service (the
+# instance is the mount path, systemd-escaped), which data-space@.timer
+# starts every 5 minutes.
+#
+# The measure is not df's Use%: used = size - avail, so the blocks reserved
+# for root count as used. It therefore reads higher than df. On one 2026 host
+# it read 6.1 % where df said 2 %. A volume that is full for its writers is
+# full whatever df's Use% says.
+#
+# The path must be a separate mounted filesystem, or the run is an error. A
+# volume mounted nofail that has not come up would otherwise leave the path
+# as a plain directory on the root filesystem, and df would silently measure
+# that. mountpoint alone is not enough: inside the unit, systemd's sandbox
+# bind-mounts some paths onto themselves (ProtectHome=read-only does /home,
+# /root and /run/user; PrivateTmp does /tmp and /var/tmp), so mountpoint says
+# yes for an unmounted volume there. A bind of the same filesystem keeps its
+# parent's device number, so unless the path is /, its device number must
+# differ from its parent's. A bind mount of a directory from the same
+# filesystem is therefore refused.
+#
+# Unprivileged, read-only, no temp files.
+#
+#   data-space --path DIR [--threshold PCT]
+#   data-space -h | --help
+#
+# Prints exactly one line on stdout per run that reaches a verdict.
+# Exit: 0 under the threshold; 1 at or above it; 2 usage or probe error.
+# Any non-zero exit fails the unit, so an OnFailure= drop-in can act on it.
+set -uo pipefail
+
+# 80 is a common high-water mark; set your own.
+DEFAULT_THRESHOLD=80
+
+usage() { echo "usage: data-space --path DIR [--threshold PCT]" >&2; exit 2; }
+
+P=
+T=$DEFAULT_THRESHOLD
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h|--help) echo "usage: data-space --path DIR [--threshold PCT]"; exit 0 ;;
+    --path)      [ $# -ge 2 ] || usage; P=$2; shift 2 ;;
+    --threshold) [ $# -ge 2 ] || usage; T=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
+
+[ -n "$P" ] || usage
+[[ $T =~ ^[1-9][0-9]*$ ]] || usage
+if [ "${#T}" -gt 3 ] || [ "$T" -gt 100 ]; then usage; fi
+
+if ! mountpoint -q -- "$P"; then
+  echo "data-space: $P is not a mount point, or the unit's user cannot reach it (volume not mounted?)"
+  exit 2
+fi
+if [ "$P" != / ]; then
+  if ! dev_self=$(stat -c %d -- "$P" 2>/dev/null) \
+    || ! dev_parent=$(stat -c %d -- "$P/.." 2>/dev/null); then
+    echo "data-space: $P: stat probe failed"
+    exit 2
+  fi
+  if [ "$dev_self" = "$dev_parent" ]; then
+    echo "data-space: $P is on the same filesystem as its parent (volume not mounted, or a bind mount)"
+    exit 2
+  fi
+fi
+
+out=$(df -B1K --output=size,avail,pcent -- "$P" 2>/dev/null) \
+  || { echo "data-space: $P: df probe failed (df exited non-zero)"; exit 2; }
+read -r size avail pcent <<<"$(printf '%s\n' "$out" | sed -n 2p)"
+if ! [[ ${size:-} =~ ^[0-9]+$ && ${avail:-} =~ ^[0-9]+$ ]]; then
+  echo "data-space: $P: df probe failed (size and avail are not integers)"
+  exit 2
+fi
+# Sizes are KiB. At most 15 digits (under 10^15 KiB, about 1 EiB) keeps
+# used*1000 and T*size inside 63-bit arithmetic; larger is refused.
+if [ "${#size}" -gt 15 ] || [ "${#avail}" -gt 15 ]; then
+  echo "data-space: $P: df probe failed (number too large)"
+  exit 2
+fi
+# 10# forces base 10 (a leading zero would read as octal).
+size=$((10#$size)); avail=$((10#$avail))
+if [ "$size" -le 0 ]; then
+  echo "data-space: $P: df probe failed (size is 0)"
+  exit 2
+fi
+if [ "$avail" -gt "$size" ]; then
+  echo "data-space: $P: df probe failed (avail exceeds size)"
+  exit 2
+fi
+
+used=$((size - avail))
+tenths=$((used * 1000 / size))
+verdict=ok; rc=0
+if [ $((used * 100)) -ge $((T * size)) ]; then verdict=OVER; rc=1; fi
+echo "data-space: $P $((tenths / 10)).$((tenths % 10))% used (size-avail over size, reserved blocks counted as used; df Use% ${pcent:-?}), threshold ${T}%: $verdict"
+exit $rc
