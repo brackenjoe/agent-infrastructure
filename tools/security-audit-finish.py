@@ -7,6 +7,8 @@
         [ID=TRANSCRIPT]... [--force]
     python3 -I tools/security-audit-finish.py findings OUT
     python3 -I tools/security-audit-finish.py derive OUT
+    python3 -I tools/security-audit-finish.py consolidate OUT
+        [--map MAP.json] [--force]
 
 handback: TRANSCRIPT is a subagent JSONL transcript (one JSON event per
 line). The LAST SubagentHandback tool_use block in any event's
@@ -40,6 +42,86 @@ with the who-line from candidates.json and record-verifiers.json. The run
 date is the date inside run-metadata.json's run_id, else today (UTC); the
 profile and part come from run-metadata.json when present.
 
+consolidate: the step after the hunters hand back. Reads OUT/coverage-ledger.json
+(a list of units). The hunters are the distinct agent_id values of the units
+whose status is in_progress; each must have OUT/agents/<id>/result.json with
+a "units" list (what handback wrote), else Fail names the missing ones. Each
+result unit (coverage_id, checks, candidate_fingerprints, unresolved,
+disposition) is folded into the ledger unit with that coverage_id (an unknown
+id, one belonging to another agent, or one given twice is a Fail):
+local_checks = checks with "artifact" defaulted to null; reviewed_paths = the
+sorted union of the checks' reviewed_paths; result_fingerprints = the unit's
+fingerprints after the merge map; unresolved; status "candidate" when it has
+fingerprints, else the hunter's disposition. OUT/candidates.json is an object
+keyed by fingerprint (after the merge map): the first seen becomes
+{"verifier","hunter","linked_units","candidate"}; a later one with the same
+key is appended to "merged_from" as {"hunter","fingerprint","candidate"} and
+its linked units are unioned in (sorted). linked_units are the coverage_ids
+of the units, of every hunter that returned a candidate under the key,
+listing any fingerprint that maps to the key after the merge map. The
+primary entry (the one with "hunter" and "candidate") is the candidate whose
+own fingerprint equals the key, whatever order the hunters come in (the first
+such when several returned it); the others go to "merged_from". A key with no
+such candidate cannot occur (a merge target must be a returned fingerprint);
+the first seen would be kept. Hunters are taken in id order.
+MAP.json is the parent's judgment, all keys optional:
+  {"merge": {"<fingerprint>": "<root fingerprint>"},
+   "verifiers": {"<root fingerprint>": "<agent id>"},
+   "parent_candidates": [{"linked_units": ["<coverage_id>", ...],
+                          "candidate": {... with "fingerprint" ...}}]}
+A parent candidate is added with hunter "parent" under its own fingerprint
+(the merge map is not applied to it); each linked unit gets the fingerprint
+appended to result_fingerprints and status "candidate". A verifier id is the
+map's, else "v<N>" where N is the candidate's 1-based place in fingerprint
+order; every id must be canonical and no two candidates may share one. Fail
+(nothing written): an unknown MAP key; a merge source that no hunter
+fingerprint matches; a merge target that no candidate ends up with (not a
+fingerprint a hunter or the parent returned, or one the map moves on); a
+verifiers key that is not a resulting fingerprint; a linked unit not in the
+ledger; a unit listing a fingerprint its hunter returned no candidate for; a
+hunter candidate that none of its units lists (after the map); one
+fingerprint returned twice by a hunter; a verifier id equal to any ledger
+agent_id or to an existing directory under OUT/agents/; a disposition that is
+not a string, or, for a unit with no fingerprints, not "covered" or "blocked"
+(the statuses the vendored coverage-ledger validator accepts for a
+consolidated unit that carries no fingerprint); and malformed input, each
+naming the unit or hunter and the field: in the ledger, a unit that is not an
+object, a coverage_id that is not a non-empty string, a status that is not a
+string, an agent_id that is not a string or null, local_checks,
+result_fingerprints, reviewed_paths or unresolved that is not a list when
+present (all checked before anything is computed or written); in a result
+unit, a check or the map, a field of the wrong type.
+Consolidation runs once, over all hunters. Fail (nothing written, with or
+without --force) when any ledger unit that is not in_progress already has a
+non-empty local_checks or result_fingerprints and an agent_id with an
+OUT/agents/<id>/result.json: the ledger is already consolidated. (A unit the
+parent filled in itself, with no result.json for its owner, is ordinary
+input.) To redo it, set every hunter unit back to in_progress with
+those fields (and reviewed_paths and unresolved) emptied, or fold the
+leftover unit by hand. If verifiers have run (directories under agents/ for
+their ids), the map must give fresh verifier ids: an id that already has a
+directory is refused.
+A second guard does not depend on agents/ or agent_id: when OUT/candidates.json
+exists (so --force is in play) it must be an object, and every key in it must
+be a candidate this run would write, else Fail (nothing written, with or
+without --force), naming the keys that would vanish. Clearing agent_id or
+moving agents/<id> away therefore does not reopen a consolidated ledger. After
+a full reset the rerun rebuilds every key and passes with --force.
+A hunter's "uncovered" entries are not turned into units (their canonical
+refs are the parent's call): each is printed as hunter, surface, boundary
+under "uncovered, for the parent to seed". Each hunter's "hardening" notes go
+to OUT/hardening.md ("- **<hunter>**: <note>" under a heading); with none the
+file is not written. Refused, nothing written, when OUT/candidates.json or
+OUT/hardening.md exists, unless --force. --force means one thing: overwrite
+those files on a ledger that has not been consolidated; with no hardening
+notes it also removes an existing hardening.md (and says so). It does not
+lift the already-consolidated refusal, and does not merge with the files it
+overwrites. The ledger is written sorted by
+coverage_id, last. Prints the candidates (verifier, linked-unit count), the
+merged pairs, the hardening count, units by status, a "STILL IN PROGRESS"
+line per unit left in_progress (a warning, exit stays 0), and the reminder to
+run tools/security-audit-run.sh validate OUT.
+
 Exit 0 done, 1 missing or invalid input or a refusal, 2 usage.
 Standard library only.
 """
@@ -58,8 +140,9 @@ WIN_DEVICES = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} |
 USAGE = ("usage: security-audit-finish.py handback OUT ID=TRANSCRIPT "
          "[ID=TRANSCRIPT]... [--force]\n"
          "       security-audit-finish.py findings OUT\n"
-         "       security-audit-finish.py derive OUT")
-MODES = ("handback", "findings", "derive")
+         "       security-audit-finish.py derive OUT\n"
+         "       security-audit-finish.py consolidate OUT [--map MAP.json] [--force]")
+MODES = ("handback", "findings", "derive", "consolidate")
 
 
 class Fail(Exception):
@@ -95,6 +178,22 @@ def write_json(path, obj):
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, indent=1, ensure_ascii=False)
             f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def write_text(path, text):
+    """Write atomically, like write_json."""
+    path = Path(path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tmp-", suffix=".md")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -379,15 +478,327 @@ def cmd_derive(out):
     print(f"wrote {out / 'FINDINGS-DETAIL.md'} and {out / 'NEEDS-VALIDATION.md'}")
 
 
+# ------------------------------------------------------------ consolidate
+
+MAP_KEYS = {"merge", "verifiers", "parent_candidates"}
+HARDENING_HEAD = ("# Hardening notes (as handed back; the parent reads each "
+                  "against the source before relaying)")
+
+
+def load_map(path):
+    if path is None:
+        return {}, {}, []
+    m = load_object(path, "consolidation map")
+    unknown = sorted(set(m) - MAP_KEYS)
+    if unknown:
+        raise Fail(f"{path}: unknown keys {unknown}")
+    merge = m.get("merge", {})
+    ver = m.get("verifiers", {})
+    parents = m.get("parent_candidates", [])
+    for what, v in (("merge", merge), ("verifiers", ver)):
+        if not isinstance(v, dict) or not all(isinstance(x, str) for x in v.values()):
+            raise Fail(f"{path}: {what} is not an object of strings")
+    if not isinstance(parents, list):
+        raise Fail(f"{path}: parent_candidates is not a list")
+    for i, pc in enumerate(parents):
+        c = pc.get("candidate") if isinstance(pc, dict) else None
+        lu = pc.get("linked_units") if isinstance(pc, dict) else None
+        if (not isinstance(c, dict) or not isinstance(c.get("fingerprint"), str)
+                or not isinstance(lu, list) or not all(isinstance(x, str) for x in lu)):
+            raise Fail(f"{path}: parent_candidates[{i}] needs linked_units (a list of "
+                       f"coverage ids) and a candidate with a fingerprint")
+    return merge, ver, parents
+
+
+def str_list(v, what):
+    if v is None:
+        return []
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise Fail(f"{what} is not a list of strings")
+    return v
+
+
+# The statuses a consolidated hunter unit may take, from STATUSES in
+# tools/security-audit-skill/validate-coverage-ledger.cjs. A unit with
+# fingerprints becomes "candidate" here; "covered" and "blocked" are the other
+# two that require an owner and evidence. The rest ("planned",
+# "not_applicable", "out_of_scope", "deferred") need the unit unassigned, and
+# "in_progress" needs it empty. A unit with no fingerprints takes its
+# disposition, so the disposition must be one of these two.
+DISPOSITIONS = ("covered", "blocked")
+
+
+def cmd_consolidate(out, map_path, force):
+    cands_path, hard_path = out / "candidates.json", out / "hardening.md"
+    merge, verifiers, parents = load_map(map_path)
+    ledger_path = out / "coverage-ledger.json"
+    ledger = read_json(ledger_path)
+    if not isinstance(ledger, list):
+        raise Fail(f"{ledger_path} is not a list of units")
+    by = {}
+    for i, u in enumerate(ledger):
+        if not isinstance(u, dict):
+            raise Fail(f"{ledger_path}: unit {i} is not an object")
+        cid = u.get("coverage_id")
+        if not isinstance(cid, str) or not cid:
+            raise Fail(f"{ledger_path}: unit {i}: coverage_id is not a non-empty string")
+        if cid in by:
+            raise Fail(f"{ledger_path}: coverage_id twice: {cid}")
+        if not isinstance(u.get("status"), str):
+            raise Fail(f"{ledger_path}: unit {cid}: status is not a string")
+        if u.get("agent_id") is not None and not isinstance(u["agent_id"], str):
+            raise Fail(f"{ledger_path}: unit {cid}: agent_id is not a string or null")
+        for key in ("local_checks", "result_fingerprints", "reviewed_paths", "unresolved"):
+            if key in u and not isinstance(u[key], list):
+                raise Fail(f"{ledger_path}: unit {cid}: {key} is not a list")
+        by[cid] = u
+    # Evidence on a unit owned by an agent that has handed back (has a
+    # result.json) and is no longer in_progress means that hunter was folded
+    # already. A unit the parent filled in itself has no result.json and is
+    # ordinary input.
+    def handed_back(a):
+        return (isinstance(a, str) and AGENT_ID.match(a) and a not in WIN_DEVICES
+                and (out / "agents" / a / "result.json").is_file())
+
+    done = [u["coverage_id"] for u in ledger if u.get("status") != "in_progress"
+            and handed_back(u.get("agent_id"))
+            and (u.get("local_checks") or u.get("result_fingerprints"))]
+    if done:
+        raise Fail(f"{ledger_path} is already consolidated (not in_progress, yet with "
+                   f"local_checks or result_fingerprints: {', '.join(done[:5])}"
+                   f"{', ...' if len(done) > 5 else ''}); to redo it, set every hunter "
+                   f"unit back to in_progress with local_checks, result_fingerprints, "
+                   f"reviewed_paths and unresolved emptied, or fold the leftover unit by hand")
+    if not force:
+        for p in (cands_path, hard_path):
+            if p.exists():
+                raise Fail(f"{p} exists; pass --force to overwrite")
+    # What an earlier run wrote: kept to check that this run loses none of it.
+    prior = None
+    if cands_path.exists():
+        try:
+            prior = json.loads(cands_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise Fail(f"{cands_path} cannot be read ({e}); remove it by hand to go on")
+        if not isinstance(prior, dict):
+            raise Fail(f"{cands_path} is not an object; remove it by hand to go on")
+    hunters = sorted({u.get("agent_id") for u in ledger if u.get("status") == "in_progress"}
+                     - {None})
+    if not hunters:
+        raise Fail(f"{ledger_path}: no in_progress unit has an agent_id; nothing to consolidate")
+    for h in hunters:
+        check_agent_id(h, "ledger agent_id")
+    missing = [h for h in hunters if not (out / "agents" / h / "result.json").is_file()]
+    if missing:
+        raise Fail("no agents/<id>/result.json for: " + ", ".join(missing))
+    results = {}
+    for h in hunters:
+        r = load_object(out / "agents" / h / "result.json", "hunter result")
+        if not isinstance(r.get("units"), list):
+            raise Fail(f"agents/{h}/result.json has no units list")
+        results[h] = r
+
+    def mapped(fp):
+        return merge.get(fp, fp)
+
+    def opt_list(r, h, key, what):
+        v = r.get(key)
+        v = [] if v is None else v
+        if not isinstance(v, list):
+            raise Fail(f"agents/{h}/result.json: {key} is not {what}")
+        return v
+
+    groups, hard, uncovered, seen_units, used_merge = {}, [], [], set(), set()
+    all_raw = set()
+    parent_fps = {pc["candidate"]["fingerprint"] for pc in parents}
+    for h in hunters:
+        r = results[h]
+        raw_by_unit = {}
+        for x in r["units"]:
+            if not isinstance(x, dict):
+                raise Fail(f"{h}: a result unit is not an object")
+            cid = x.get("coverage_id")
+            if not isinstance(cid, str):
+                raise Fail(f"{h}: a result unit's coverage_id is not a string: {cid!r}")
+            u = by.get(cid)
+            if u is None:
+                raise Fail(f"{h}: result unit {cid!r} is not in the ledger")
+            if u.get("agent_id") != h:
+                raise Fail(f"{h}: result unit {cid} belongs to {u.get('agent_id')!r} in the ledger")
+            if cid in seen_units:
+                raise Fail(f"result unit {cid} returned twice")
+            seen_units.add(cid)
+            checks = x.get("checks")
+            if not isinstance(checks, list) or not all(isinstance(c, dict) for c in checks):
+                raise Fail(f"{h}: unit {cid}: checks is not a list of objects")
+            checks = [{**c, "artifact": c.get("artifact")} for c in checks]
+            paths = set()
+            for c in checks:
+                paths.update(str_list(c.get("reviewed_paths"), f"{h}: unit {cid}: reviewed_paths"))
+            raw = str_list(x.get("candidate_fingerprints"), f"{h}: unit {cid}: candidate_fingerprints")
+            unresolved = str_list(x.get("unresolved"), f"{h}: unit {cid}: unresolved")
+            raw_by_unit[cid] = raw
+            used_merge.update(f for f in raw if f in merge)
+            fps = list(dict.fromkeys(mapped(f) for f in raw))
+            disp = x.get("disposition")
+            if disp is not None and not isinstance(disp, str):
+                raise Fail(f"{h}: unit {cid}: disposition is not a string: {disp!r}")
+            if not fps and disp not in DISPOSITIONS:
+                raise Fail(f"{h}: unit {cid} has no fingerprints and its disposition "
+                           f"{disp!r} is not one of {', '.join(DISPOSITIONS)}")
+            u["local_checks"] = checks
+            u["reviewed_paths"] = sorted(paths)
+            u["result_fingerprints"] = fps
+            u["unresolved"] = unresolved
+            u["status"] = "candidate" if fps else disp
+        returned = set()
+        listed = {mapped(f) for raw in raw_by_unit.values() for f in raw}
+        for c in opt_list(r, h, "candidates", "a list"):
+            if not isinstance(c, dict) or not isinstance(c.get("fingerprint"), str):
+                raise Fail(f"{h}: a candidate is not an object with a string fingerprint")
+            if c["fingerprint"] in returned:
+                raise Fail(f"{h}: fingerprint {c['fingerprint']} returned twice")
+            returned.add(c["fingerprint"])
+            all_raw.add(c["fingerprint"])
+            if c["fingerprint"] in merge:
+                used_merge.add(c["fingerprint"])
+            fp = mapped(c["fingerprint"])
+            if fp not in listed:
+                raise Fail(f"{h}: candidate {c['fingerprint']} is listed by no unit of {h}")
+            linked = [cid for cid, raw in raw_by_unit.items() if fp in [mapped(f) for f in raw]]
+            groups.setdefault(fp, []).append((h, c, linked))
+        for cid, raw in raw_by_unit.items():
+            for f in raw:
+                if f not in returned:
+                    raise Fail(f"{h}: unit {cid} lists fingerprint {f} "
+                               f"but {h} returned no candidate with it")
+        notes = opt_list(r, h, "hardening", "a list of strings")
+        if not all(isinstance(n, str) for n in notes):
+            raise Fail(f"agents/{h}/result.json: hardening is not a list of strings")
+        hard += [(h, n) for n in notes]
+        unc = opt_list(r, h, "uncovered", "a list of objects")
+        if not all(isinstance(d, dict) for d in unc):
+            raise Fail(f"agents/{h}/result.json: uncovered is not a list of objects")
+        uncovered += [(h, d.get("surface"), d.get("boundary")) for d in unc]
+    # One entry per key. The primary is the candidate whose own fingerprint is
+    # the key, whatever order the hunters came in (the first such if several
+    # hunters returned it); the rest go to merged_from in the order seen. A
+    # key with no such candidate keeps the first seen. The target check below
+    # makes that unreachable: a merge target must be a returned fingerprint
+    # and every other key is a returned fingerprint itself.
+    cands = {}
+    for fp, group in groups.items():
+        i = next((k for k, g in enumerate(group) if g[1]["fingerprint"] == fp), 0)
+        e = {"verifier": None, "hunter": group[i][0],
+             "linked_units": sorted({cid for g in group for cid in g[2]}),
+             "candidate": group[i][1]}
+        rest = [g for k, g in enumerate(group) if k != i]
+        if rest:
+            e["merged_from"] = [{"hunter": g[0], "fingerprint": g[1]["fingerprint"],
+                                 "candidate": g[1]} for g in rest]
+        cands[fp] = e
+    stale = sorted(set(merge) - used_merge)
+    if stale:
+        raise Fail(f"merge sources that no hunter fingerprint matches: {stale}")
+    for pc in parents:
+        c = pc["candidate"]
+        fp = c["fingerprint"]
+        if fp in cands:
+            raise Fail(f"parent candidate {fp} has the same fingerprint as another candidate")
+        for cid in pc["linked_units"]:
+            u = by.get(cid)
+            if u is None:
+                raise Fail(f"parent candidate {fp}: linked unit {cid!r} is not in the ledger")
+            rf = u.setdefault("result_fingerprints", [])
+            if fp not in rf:
+                rf.append(fp)
+            u["status"] = "candidate"
+        cands[fp] = {"verifier": None, "hunter": "parent",
+                     "linked_units": sorted(set(pc["linked_units"])), "candidate": c}
+    # A target must be a fingerprint some candidate really ends up with: one a
+    # hunter returned (and the map does not move on) or a parent candidate's.
+    # Else a typo in a target would silently rename the candidate.
+    for m, t in sorted(merge.items()):
+        if t in merge or t not in cands or (t not in all_raw and t not in parent_fps):
+            raise Fail(f"merge target {t} (from {m}) is not the fingerprint of any candidate")
+    for fp in verifiers:
+        if fp not in cands:
+            raise Fail(f"verifiers key {fp} is not a resulting candidate fingerprint")
+    taken = {}
+    owners = {u["agent_id"] for u in ledger if u.get("agent_id") is not None}
+    for n, fp in enumerate(sorted(cands), 1):
+        v = check_agent_id(verifiers.get(fp, f"v{n}"), f"verifier of {fp}")
+        if v in owners or (out / "agents" / v).exists():
+            raise Fail(f"verifier {v} (for {fp}) is a ledger agent_id or has a "
+                       f"directory under agents/")
+        if v in taken:
+            raise Fail(f"verifier {v} is given to both {taken[v]} and {fp}")
+        taken[v] = fp
+        cands[fp]["verifier"] = v
+
+    # Consolidation runs once. An earlier candidates.json is the record of it:
+    # this run must rebuild every key in it, whatever agents/ and agent_id say.
+    if prior is not None:
+        vanish = sorted(set(prior) - set(cands))
+        if vanish:
+            raise Fail(f"{cands_path} holds candidates this run would not write: "
+                       f"{', '.join(vanish[:5])}{', ...' if len(vanish) > 5 else ''}. "
+                       f"Consolidation runs once; to redo it, reset every hunter unit to "
+                       f"in_progress with local_checks, result_fingerprints, reviewed_paths "
+                       f"and unresolved emptied, so the rerun rebuilds every candidate")
+
+    ledger.sort(key=lambda u: u["coverage_id"])
+    removed = False
+    if hard:
+        write_text(hard_path, HARDENING_HEAD + "\n\n"
+                   + "\n".join(f"- **{h}**: {n}" for h, n in hard) + "\n")
+    elif hard_path.exists():
+        hard_path.unlink()  # only reachable with --force: a stale file from an earlier run
+        removed = True
+    write_json(cands_path, {fp: cands[fp] for fp in sorted(cands)})
+    write_json(ledger_path, ledger)
+
+    print(f"{len(cands)} candidates:")
+    for fp in sorted(cands):
+        e = cands[fp]
+        print(f"  {fp}: verifier {e['verifier']}, hunter {e['hunter']}, "
+              f"{len(e['linked_units'])} linked units")
+    for fp in sorted(cands):
+        for mf in cands[fp].get("merged_from", []):
+            print(f"merged: {mf['fingerprint']} ({mf['hunter']}) into {fp}")
+    tail = f" -> {hard_path}" if hard else " (no file written)"
+    if removed:
+        tail += f"; removed the existing {hard_path}"
+    print(f"hardening notes: {len(hard)}{tail}")
+    counts = {}
+    for u in ledger:
+        counts[u["status"]] = counts.get(u["status"], 0) + 1
+    print("units by status: " + ", ".join(f"{k} {n}" for k, n in sorted(counts.items())))
+    for u in ledger:
+        if u.get("status") == "in_progress":
+            print(f"STILL IN PROGRESS: {u['coverage_id']} (agent {u.get('agent_id')})")
+    if uncovered:
+        print("uncovered, for the parent to seed:")
+        for h, s, b in uncovered:
+            print(f"  {h} | surface: {s} | boundary: {b}")
+    print(f"next: tools/security-audit-run.sh validate {out}")
+
+
 # ------------------------------------------------------------------- main
 
 def main(argv):
     args = argv[1:]
     force = False
+    map_path = None
     pos = []
-    for a in args:
+    it = iter(args)
+    for a in it:
         if a == "--force":
             force = True
+        elif a == "--map":
+            map_path = next(it, None)
+            if map_path is None:
+                return usage()
         elif a.startswith("-"):
             return usage()
         else:
@@ -395,7 +806,9 @@ def main(argv):
     if len(pos) < 2 or pos[0] not in MODES:
         return usage()
     mode, out = pos[0], Path(pos[1])
-    if force and mode != "handback":
+    if force and mode not in ("handback", "consolidate"):
+        return usage()
+    if map_path is not None and mode != "consolidate":
         return usage()
     if mode == "handback" and len(pos) < 3:
         return usage()
@@ -406,6 +819,8 @@ def main(argv):
             raise Fail(f"missing input: OUT directory {out}")
         if mode == "handback":
             cmd_handback(out, pos[2:], force)
+        elif mode == "consolidate":
+            cmd_consolidate(out, map_path, force)
         elif mode == "findings":
             cmd_findings(out)
         else:

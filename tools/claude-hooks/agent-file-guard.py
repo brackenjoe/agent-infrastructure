@@ -54,12 +54,16 @@
 #        -delete and an agent path;
 #     c. sed or perl in place (-i, --in-place) with an agent path argument;
 #     d. git checkout, restore, apply, am, mv, rm, stash or reset: apply, am
-#        and stash always (the patch or stash content is unknown); mv and rm
-#        with an agent path or a whole-tree argument (. * :/ --all); checkout,
-#        restore and reset also with no path-like argument at all (no word
-#        containing / . or *), since `git checkout -f` or `git reset --hard`
-#        touches the whole tree. So `git checkout main` in a command that
-#        mentions agent files is denied; `git checkout feature/x` is not;
+#        and stash always (the patch or stash content is unknown); the rest
+#        with an agent path or a whole-tree argument (. * :/ --all) among
+#        their arguments. With no path-like argument they pass: `git checkout
+#        main` and `git reset --hard main` name no agent file, and the rest
+#        of the command is judged on its own (maintainer, 2026-12-08: an
+#        earlier clause also denied these whenever the command merely
+#        mentioned an agent file, which refused `git reset --hard main &&
+#        cat .claude/agents/x.md` as the first command of 11 isolated agents
+#        in 30 days; it protected nothing, since the same reset without the
+#        cat passed untouched);
 #     e. an interpreter given code (python, perl, ruby, node with -c, -e, -p,
 #        --eval, --print; sh, bash, zsh, dash with -c) whose quoted code text
 #        contains an agent path AND a write-shaped operation (below);
@@ -70,7 +74,9 @@
 #   patch as words; sed -i. A body or code that only reads an agent file passes.
 #   Heredoc bodies are cut out before a-d, so text inside one is not a command.
 #   Not covered: a cd into a deeper path inside .claude/agents, a stage that
-#   reads agent paths from a file, an interpreter script file that writes them.
+#   reads agent paths from a file, an interpreter script file that writes them,
+#   a write aimed at an ancestor directory (`rm -rf .claude`, `git checkout
+#   REV -- .claude`): such a command never names "agents", so it is not seen.
 #
 # Input: the hook JSON on stdin.
 #   Not Bash: exit 0, no output.
@@ -100,7 +106,6 @@ WRAPPERS = {"xargs", "sudo", "env", "nohup", "time", "command", "exec", "!",
             "-exec", "-execdir"}
 GIT_WRITES = {"checkout", "restore", "apply", "am", "mv", "rm", "stash", "reset"}
 GIT_ALWAYS = {"apply", "am", "stash"}
-GIT_NEEDS_PATH = {"checkout", "restore", "reset"}
 WHOLE_TREE = {".", "*", ":/", ":/*", "--all"}
 SH = {"sh", "bash", "zsh", "dash"}
 
@@ -267,10 +272,6 @@ def writes_to_agent(cmd):
                         if a in GIT_ALWAYS:
                             return True
                         if any(is_agent_path(x, ctx) or x in WHOLE_TREE for x in args):
-                            return True
-                        if a in GIT_NEEDS_PATH and not any(
-                                not x.startswith("-") and re.search(r"[/.*]", x)
-                                for x in args):
                             return True
                         break
     # e. interpreter given code

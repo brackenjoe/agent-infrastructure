@@ -22,7 +22,7 @@ Python 3.12.
 | `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. |
 | `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), git, jq and node. |
 | `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. |
-| `security-audit-finish.py` | The parent's finishing steps: agent results, `findings.json`, the derived reports. |
+| `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. |
 
 ## Threat model
 

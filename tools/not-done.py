@@ -27,8 +27,9 @@ trigger or owner: it finds candidates, a person decides.
 moves to the part's CHANGELOG.md the day it is done): struck-through
 text, "(done", or a done word (done, fixed, deployed, merged, closed,
 answered, dropped, deleted) within a few words of a date. Candidates
-again; tools/check-repo.sh warns on the count. --stale exits 1 when it
-finds any.
+again; tools/check-repo.sh warns on the count. Items only: prose under
+the heading ("Nothing. ... dropped 2026-12-06.") is never stale. --stale
+exits 1 when it finds any.
 Exit 0, or 2 on usage or outside a git checkout.
 """
 import argparse
@@ -176,18 +177,19 @@ def items(body):
 
 def walk(parts, names=frozenset(), owners=frozenset(), maintainer=None):
     """Classify the parts of one section. Yields (kind, lines, flags) with
-    flags stale, untagged, maintainer; prose carries only stale. maintainer
+    flags stale, untagged, maintainer; prose carries none (stale is for
+    items only, so a sentence under Not done is never counted). maintainer
     is a name; without one the maintainer flag is never set."""
     pat = maintainer_owns(maintainer)
     mwords = words(maintainer) if maintainer else set()
     group, gmaint = False, False
     for kind, ls in parts:
-        stale = bool(STALE.search(" ".join(l.strip() for l in ls)))
         if kind == "prose":
             group = owned_group(ls[0], names | owners)
             gmaint = bool(mwords) and mwords <= words(ls[0])
-            yield kind, ls, {"stale": stale, "untagged": False, "maintainer": False}
+            yield kind, ls, {"stale": False, "untagged": False, "maintainer": False}
             continue
+        stale = bool(STALE.search(" ".join(l.strip() for l in ls)))
         maint = bool(pat and pat.search(" ".join(l.strip() for l in ls))) \
             or (group and gmaint)
         untagged = not group and not tagged(ls, names, owners)
