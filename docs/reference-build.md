@@ -79,7 +79,7 @@ what.
 
 ## The agents
 
-Thirteen. Three are general, and `starter/` carries trimmed copies of all
+Fifteen, fourteen of them listed here. Three are general, and `starter/` carries trimmed copies of all
 three; the rest are this setup's domains, listed so you can see the grain
 at which a domain gets an agent.
 
@@ -98,18 +98,28 @@ at which a domain gets an agent.
 | `stl-creator` | Opus | Printable parts: a description, photo or measurements in, a parametric model, STL and preview out |
 | `brand` | Opus | The business's public face: the website and its publish path, the design system the apps share, and promo clips and stills; it never posts, and deploys the site only on the owner's word |
 | `client-docs` | Opus | Documents that go to one named reader, built as PDF with previews; it never sends anything |
+| `lab-partner` | Opus | A bench voice assistant: the listener, its display and its read-only link to a bench flight controller |
 
 Two were created after an independent review found their areas without
 an owner; one of them, `remote-usb`, was retired on 2026-11-01, when the
 owner judged that its app worked as wanted and the area no longer
 recurred enough to carry a file; its lessons moved into the part's README. An agent goes when
-its area stops recurring, as one does when it starts. Each domain agent file is short: where it points
+its area stops recurring, as one does when it starts. `lab-partner` and an unlisted agent for work in a private fork came
+late: the review of 2026-12-08 found the manager working both areas with
+no agent (one for at least five weeks, the other through a five-day burst), and
+writing code itself, about 1,900 lines in one session (an estimate, an
+upper bound from the commands' text). The rule already said to propose an
+agent when an area recurs; a search of the sessions found no proposal. Each domain agent file is short: where it points
 at the record for its area, what the builder may not have, and nothing a
 README already says.
 
 The whole setup is to be reviewed every 90 days, or on the owner's word,
-from a written runbook; its first run is due in January 2027, and the
-review of 2026-11-01, done by hand, shaped it. A script gathers the
+from a written runbook, which the review of 2026-11-01, done by hand,
+shaped. Its first run was on 2026-12-08, early, on the owner's word; the
+next is due 2027-03-08. It read 1,152 subagent runs and 191 session
+transcripts and put 13 items to the owner. Its rule ledger, which names
+what enforces each rule, had listed one as enforced by a check that did
+not check it ([incidents](incidents.md)). A script gathers the
 facts: spawns by agent, commits per part, which tools were invoked. The
 manager does not judge the rules it works under, so `reviewer` reads the
 rules and the agent set, and reads the session transcripts against the
@@ -168,7 +178,8 @@ By kind:
   and deployed on 2026-11-02. It looked beneficial, and it stayed in
   use: the sandboxed runs since confirm findings by running code.
 - **How it runs here.** The manager is the parent, in a fresh session,
-  because only the manager spawns agents other than the builder. The
+  because a subagent may spawn only the builder, the reviewer and a page
+  fetcher, and a hook holds that. The
   first pass ran every agent on the session's model and spent more than
   1.6 M tokens; the second, on 2026-11-02, ran the hunters and verifiers
   on Sonnet from written briefs. The skill is installed for the run and removed

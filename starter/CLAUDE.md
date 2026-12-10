@@ -23,9 +23,10 @@ the path that works. A choice that is mine waits for my answer.
 Code to a settled design goes to `builder`; only an edit of a few minutes
 stays with whoever holds it. A brief names the design, the files it may
 edit, the data shape, the pattern to copy, and the checks to run: one
-deliverable per brief. Rerun its checks yourself; never report a check as
-passed on its word. A report names each builder brief, or why there was
-none.
+deliverable per brief. A brief is the spawn prompt or a file kept in this
+repository, never a scratch file. Rerun its checks yourself; never report
+a check as passed on its word. A report names each builder brief, or why
+there was none.
 
 New or rewritten text that leaves this repository, a rule change, and any
 claim about security or permissions get one round from `reviewer`, an

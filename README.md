@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are forty failures from twelve weeks,
-thirty-eight of them with the rule they produced.
+[incidents](docs/incidents.md) are forty-four failures from thirteen weeks,
+forty-two of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -21,7 +21,7 @@ for the cloud path.
 
 | You want | Start with | You need |
 |---|---|---|
-| To try it, with no server | [Set it up in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.11.12.1/docs/cloud.md): paste its prompt into the AI chat you already use, and it walks you through Claude Code in the cloud, or Codex | a GitHub account, and Claude Pro, Max or Team, or an Enterprise premium or Chat + Claude Code seat ([cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web), read 2026-10-17); for Codex, a ChatGPT plan that includes it, which [its page](https://github.com/brackenjoe/agent-infrastructure/blob/2026.11.12.1/docs/codex-cloud.md) covers |
+| To try it, with no server | [Set it up in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/cloud.md): paste its prompt into the AI chat you already use, and it walks you through Claude Code in the cloud, or Codex | a GitHub account, and Claude Pro, Max or Team, or an Enterprise premium or Chat + Claude Code seat ([cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web), read 2026-10-17); for Codex, a ChatGPT plan that includes it, which [its page](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/codex-cloud.md) covers |
 | To run it on your own computer | [On one machine](#on-one-machine), below | Claude Code with a Claude plan or a Console account ([quickstart](https://code.claude.com/docs/en/quickstart), read 2026-10-17), and a git repository |
 | Agents running without you at the keyboard | [The agent server](docs/agent-server.md), then [the agent as its own user](docs/agent-account.md) | a spare Linux machine, and a Pro, Max, Team or Enterprise plan: Remote Control needs a claude.ai login (`/login`), API keys are not supported, and on Team and Enterprise an Owner must turn it on ([Remote Control](https://code.claude.com/docs/en/remote-control), read 2026-10-17) |
 | Agents that deploy to other machines | [Network and access](docs/network.md), [the web server](docs/web-server.md), and [TAK Server integration](docs/tak-integration.md) if you run TAK | a private network such as Tailscale, and the machines |
@@ -55,7 +55,9 @@ the agents and the reasons for each.
 3. **No check passes on an agent's word.** The builder reports each check
    with its pass and fail counts, and a check that did not run as not run.
    Whoever briefed it reruns those checks before reporting anything as
-   passed. [`examples/brief-and-report.md`](examples/brief-and-report.md)
+   passed. A brief is the spawn prompt itself or a file kept in the
+   repository: one transcript audit here counted 39 briefs that pointed
+   at scratch files deleted later. [`examples/brief-and-report.md`](examples/brief-and-report.md)
    is a real brief and report.
 4. **A cold read before anything leaves.** New or rewritten public prose,
    a rule change, and any claim about security or permissions get one
@@ -75,7 +77,9 @@ the agents and the reasons for each.
    job gets its own worktree. One session's `git stash` once took another's
    live edits, and a symlink into a worktree once deleted real flight logs.
    An agent spawned into a worktree of its own resets it to `main` first:
-   two builders here built on a commit older than the manager's.
+   two builders here built on a commit older than the manager's. In the
+   shared checkout a commit names its paths: a commit with none once took
+   another session's staged files, and a hook refuses one now.
 7. **Stop before credentials and public acts.** Anything touching
    credentials or the ways into a machine, and anything that makes
    something public, waits for you, every time. A bug the agent finds in
@@ -107,7 +111,7 @@ Code and a git repository:
    starter somewhere else and merge by hand. From the repository root:
 
    ```
-   git clone --depth 1 --branch 2026.11.12.1 \
+   git clone --depth 1 --branch 2026.12.10.1 \
      https://github.com/brackenjoe/agent-infrastructure /tmp/ai
    cp /tmp/ai/starter/CLAUDE.md .
    cp -R /tmp/ai/starter/.claude .
@@ -165,7 +169,9 @@ The starter is what the cloud walkthrough installs. As it grows:
   `git reset --hard main` in its worktree before touching anything.
   Measured on 2.1.322 (2026-11-12): with local `main` one commit ahead
   of the remote, a builder's worktree started at the remote's commit.
-  The setting is not tried here.
+  The setting is not tried here. Spawn such an agent from the repository
+  root: spawned from inside a nested checkout, its worktree is that
+  checkout's repository (four runs, by one transcript audit here).
 - **Keep transcripts as long as your audit interval.** Claude Code
   deletes session transcripts after `cleanupPeriodDays`, 30 by default
   ([settings reference](https://code.claude.com/docs/en/settings-reference),
@@ -180,13 +186,19 @@ The starter is what the cloud walkthrough installs. As it grows:
   seen here on 2026-10-17.
 - **Check what a script can check.** Write a repo check and make "the
   check passes" part of finishing a job. Ours fails when a tool has no row
-  in the tool index, a project has no README or no row in the machine
+  in the tool index (the row goes in before the job is pushed), a project has no README or no row in the machine
   record, a relative link is broken, a shell script has a lint warning, a
   worktree sat idle for a day, a captured config file differs from the
   live one, the installed sudo rules differ from their source, the
+  switch for the path-less-commit hook is off, the
   permission check has not run since the last Claude Code update, an
   open-items heading ("Not done", "Still open", "Open items") sits in a
-  docs file the list tool does not read, or anything untracked sits at the repo root. It is tied to our layout and
+  docs file the list tool does not read, or anything untracked sits at the repo root. It warns when a path an
+  installer writes on a host is in no capture list. When Claude Code has
+  updated since the permission check last passed, it starts that check
+  itself, detached, and fails until it passes; it reads the main
+  checkout's record of the last pass, since a worktree's copy goes stale
+  and relaunched the check on every run. It is tied to our layout and
   not published; the list is the point. Run
   [`tools/check-permissions.sh`](tools/check-permissions.sh) after each
   Claude Code update; it reports a Bash write to an agent file as `OPEN`
@@ -199,8 +211,9 @@ The starter is what the cloud walkthrough installs. As it grows:
   new prose, and read the diff anyway. That repo also holds the git hooks
   that make the visibility check and the cross-reference rule a mechanism
   (pre-push refuses a public push without the approval and scans every
-  commit pushed to a repo not known public), and a pre-commit code
-  scanner; `public-scan.sh` itself is run by hand and by this repo's
+  commit pushed to a repo not known public), and a pre-commit hook that
+  scans the code and, where switched on, refuses a commit that names no
+  paths; `public-scan.sh` itself is run by hand and by this repo's
   pull-request check, not by a hook.
 - **Give the agent its own machine account** as soon as it runs on a
   machine you also log in to: [the agent as its own user](docs/agent-account.md).
@@ -215,7 +228,7 @@ for.
 ## In Codex
 
 The cloud walkthrough has a Codex path:
-[Codex in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.11.12.1/docs/codex-cloud.md)
+[Codex in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/codex-cloud.md)
 writes project instructions in `AGENTS.md`, adapted from the starter's
 rule set. It does not install the manager, builder and reviewer roles:
 those files are Claude Code's and do not configure Codex. The rest of this
@@ -228,10 +241,10 @@ wrong or missing for it, a correction is welcome
 Most rules are instructions the model is trusted to follow. These are
 enforced by something other than the model. The Claude Code rows were
 checked with `tools/check-permissions.sh` on versions from 2.1.289 to
-2.1.332. The last passing run was 2026-11-26, on 2.1.332. Its probes grew on
-2026-11-04, 2026-11-08, 2026-11-20 (the push-gate rules) and 2026-11-26
-(the loader paths), so the current set has run on 2.1.330 and 2.1.332
-only. The rows
+2.1.339. The last passing run was 2026-12-08, on 2.1.339. Its probes grew on
+2026-11-04, 2026-11-08, 2026-11-20 (the push-gate rules), 2026-11-26
+(the loader paths) and 2026-12-08 (the spawn guard), so the current set
+has run on 2.1.339 only. The rows
 were also read against the
 [permissions](https://code.claude.com/docs/en/permissions) and
 [permission modes](https://code.claude.com/docs/en/permission-modes) docs,
@@ -242,6 +255,7 @@ read 2026-10-17.
 | Creating or editing an agent file asks you first | the ask rule `Edit(//**/.claude/agents/**)` in `.claude/settings.json` | Holds in every mode for Claude Code's file tools; after a Bash `cd`, measured in auto and bypassPermissions only (2.1.318); see below the table. It does not stop a Bash command that writes the file: on 2.1.318 `sed -i` and a heredoc both did, and only a hook that denies held (below). Spawning an agent never prompts: `Agent(...)` allow rules do nothing, and auto mode drops them |
 | Writing the other files Claude Code loads at start (`.claude/rules/`, `.claude/output-styles/`, `.claude/workflows/`) is refused in acceptEdits, and in bypassPermissions only once an ask rule names each path | Claude Code's own protection of `.claude` in acceptEdits, seen with empty settings; in bypassPermissions, an ask rule per path, such as `Edit(//**/.claude/rules/**)` | Measured on 2.1.330 (2026-11-26), headless, one run each, Edit tool only. Headless, a refusal is what a prompt becomes; that an interactive session asks a person is not shown. In bypassPermissions with no such rule all three were written. With the rule for `.claude/rules` alone, that path was refused and the other two were still written. With all three rules, all three were refused (also on 2.1.332, 2026-11-26). Default mode, auto mode, the Write tool and Bash writes are not probed. `starter/` does not carry the three rules. `tools/check-permissions.sh` reports these rows and they change its exit status only when your settings name the path |
 | The builder cannot spawn agents; the reviewer cannot edit or spawn | `disallowedTools` in their frontmatter | Bash remains in both, so "never commit" and "nothing you run writes" are rules the files state, not walls |
+| A subagent spawns only `builder`, `reviewer` and `web-fetch`, and only in the foreground | the PreToolUse hook [`agent-spawn-guard.py`](tools/claude-hooks/agent-spawn-guard.py) on the Agent tool, with `onFailure: block` | `web-fetch` is a page-fetching agent. It tells a subagent's call from the main conversation's by the `agent_id` field in the hook's input, which the docs give for "the subagent or in-process teammate the hook fires in" ([hooks reference](https://code.claude.com/docs/en/hooks), Common input fields, read 2026-12-10), so an agent-team teammate is held to the same rule (not tried here); a version whose subagent input lacked it would pass everything, and `tools/check-permissions.sh` probes for that from inside a real subagent. A missing `run_in_background` is denied, so the hook does not depend on the default. Exercised live on 2.1.332 and 2.1.339. Not in `starter/`: there only the manager spawns ([incidents](docs/incidents.md)) |
 | Repo layout, index, links, captures, sudo source, idle worktrees | the repo check script | only when run |
 | No addresses, network names, private terms or credentials in a public push | publish-gates' `public-scan.sh`, then gitleaks | on every pull request here (public patterns only) and when run; does not replace reading the diff |
 | The agent cannot read or write your keys, your shell files or your sudo | a Unix account of its own, homes `0750` | It keeps its own credentials. Reaching its terminals from your account is one sudoers line or an SSH rule, your choice ([the agent as its own user](docs/agent-account.md)) |
@@ -384,8 +398,12 @@ user split moved them onto this table.
   server](docs/web-server.md))
 - `tools/check-permissions.sh`: check the agent-file ask rule still holds,
   in a throwaway repo, whether anything stops a Bash write to an agent
-  file, and that each push-gate Bash ask rule your settings carry refuses
-  a harmless probe
+  file, that each push-gate Bash ask rule your settings carry refuses
+  a harmless probe, and, when your settings carry the spawn guard, that
+  it refuses a subagent's spawn from inside a real subagent
+- `tools/claude-hooks/agent-spawn-guard.py`, `tools/test-agent-spawn-guard.sh`:
+  the PreToolUse hook that limits which agents a subagent may spawn, and
+  in the foreground only, and its offline test
 - `tools/claude-hooks/agent-file-guard.py`, `tools/test-agent-file-guard.sh`:
   the PreToolUse hook that denies a Bash write to an agent file, and its
   offline test

@@ -189,12 +189,11 @@
 #   policy   it tells a subagent from the main conversation by `agent_id` in
 #            its input and passes everything when that is absent. Inside a
 #            subagent it denies Explore, and denies builder unless
-#            run_in_background is exactly false (a missing flag counts as
-#            background)
+#            run_in_background is exactly false (a missing flag is denied)
 #   log      when the env var AGENT_SPAWN_GUARD_LOG names a file, it appends two
 #            lines per Agent call: `invoked agent_id=<yes|no> agent_type=<v|->
 #            subagent_type=<v|-> bg=<true|false|missing>`, then `pass` or `deny`
-# A hook such as agent-spawn-guard.py is not shipped with this script. A Claude
+# agent-spawn-guard.py, published beside this script, is such a hook. A Claude
 # Code update that drops `agent_id` from a subagent's hook input would disable
 # such a hook silently. The probe reports it: FAIL when the calls still carry
 # agent_type spawnprobe, inconclusive naming both causes when agent_type is gone
