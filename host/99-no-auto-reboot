@@ -1,0 +1,3 @@
+// reboot-gate.timer reboots the host only after checking for in-flight work.
+// This file pins unattended-upgrades' own automatic reboot off.
+Unattended-Upgrade::Automatic-Reboot "false";

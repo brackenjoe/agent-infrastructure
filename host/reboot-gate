@@ -1,0 +1,330 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Joe Fernandez
+#
+# reboot-gate: reboot a host when updates need it and nothing is in flight.
+# Installed to /usr/local/sbin/reboot-gate and run by reboot-gate.service,
+# which reboot-gate.timer starts once a day. If /var/run/reboot-required is
+# set and no probe reports work in flight, it reboots; otherwise it waits up
+# to WAIT_MAX and defers to the next timer window. The time of day lives only
+# in reboot-gate.timer.
+#
+# It FAILS CLOSED: a probe that errors, a missing tool, a unit that is not
+# loaded, or a path that cannot be read adds a "probe-error:<name>" blocker.
+# Nothing is read as "nothing in flight" because a command failed.
+#
+# Why each probe:
+#   sessions   loginctl list-sessions. Every ssh login, a deploy or a backup
+#              pull is a session; a reboot would cut it. Any session loginctl
+#              lists blocks, including a desktop login and a tmux or screen
+#              left running after an ssh logout (the session stays listed
+#              while its processes live).
+#   apt units  apt-daily.service / apt-daily-upgrade.service running: an
+#              upgrade is half-applied and reboot-required may still change.
+#   locks      dpkg and apt take POSIX (fcntl) locks. `flock -n` does NOT see
+#              them (measured on the host this came from), so /proc/locks is
+#              read, read-only; no lock is ever taken. apt-daily.timer can
+#              fire at any hour, so this is what protects the window from a
+#              download in progress. A lock is matched on the file's inode
+#              alone, not on the device: /proc/locks prints the superblock
+#              device and stat prints st_dev, which may differ on btrfs
+#              subvolumes (a precaution, not a measured failure). An inode
+#              shared with a lock on another filesystem only defers a day.
+#   busy units BUSY_UNITS, a space-separated list of full unit names such as
+#              "app.service" (a template instance is its name, an at sign, the instance and .service), default empty. The unit's
+#              cgroup comes from `systemctl show -p ControlGroup`, and the
+#              processes in it and in its child cgroups are counted from
+#              CGROUP_FS<ControlGroup>/**/cgroup.procs. More than one process
+#              blocks as "busy:<unit>(<n> procs)". "Busy" means more than one
+#              process, so it fits a service that is one process when idle
+#              and forks per job. A service that always runs several
+#              processes would block every window and must not be listed. A
+#              false positive only defers a day. A name must end in .service
+#              and the unit must be loaded; a misspelt unit, a failing
+#              systemctl or an unreadable cgroup is a probe error, not an
+#              idle service. A unit that is inactive or failed has no cgroup
+#              and does not block.
+#
+# Age of the request: Ubuntu's notify-reboot-required rewrites
+# /var/run/reboot-required each time a package needing a reboot installs, so
+# its mtime is the latest such package, not the first. reboot-gate therefore
+# records when it first saw the flag in STATE_DIR/first-seen (boot_id and an
+# epoch), counts STALE_DAYS from that, and removes the record when the flag is
+# gone; a record from another boot is replaced.
+#
+# Known gaps: the lock probe is tested offline against a real fcntl lock
+# (test-reboot-gate.sh) but has not been exercised against a live apt run on
+# a host. Three parts are newer than the kit this came from, which has
+# rebooted a host on its timer: the first-seen age, the busy unit's cgroup
+# from `systemctl show`, and the inode-only lock match. They have run in the
+# offline test and in --dry-run on one Ubuntu 24.04 host, not through a
+# reboot.
+#
+# Environment (defaults in brackets):
+#   REBOOT_REQUIRED [/var/run/reboot-required]  STATE_DIR [/var/lib/reboot-gate]
+#   BUSY_UNITS []  CGROUP_FS [/sys/fs/cgroup]  PROC_LOCKS [/proc/locks]
+#   BOOT_ID_FILE [/proc/sys/kernel/random/boot_id]
+#   LOCKS [/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock
+#          /var/lib/apt/lists/lock /var/cache/apt/archives/lock]
+#   WAIT_MAX [1800 s]  POLL [60 s]  STALE_DAYS [7]
+# WAIT_MAX, POLL and STALE_DAYS must be non-negative integers, else exit 2.
+# WAIT_MAX must stay below the unit's TimeoutStartSec (40 min), which
+# otherwise kills the run first. The offline test points the rest at temp
+# paths.
+#
+#   reboot-gate             real run (root: reboots, writes STATE_DIR)
+#   reboot-gate --dry-run   every probe once, print each reading and the
+#                           decision; never sleeps, writes, or reboots;
+#                           runs unprivileged; exit 0
+#
+# A real run first removes a STATE_DIR/pending left by an earlier request that
+# reboot-gate-health never consumed (it is legitimately present only between
+# the reboot call and the next boot's health check).
+#
+# Exit: 0 rebooting / nothing to do / deferred (young); 1 reboot command
+# failed, STATE_DIR cannot be written, or deferred with the request older than
+# STALE_DAYS (a failed unit is how anyone hears of it; see the OnFailure note
+# in reboot-gate.service); 2 usage or a bad numeric variable.
+#
+# Rollback: systemctl disable --now reboot-gate.timer reboot-gate-health.service;
+# remove the files the README lists; systemctl daemon-reload.
+set -u
+
+REBOOT_REQUIRED="${REBOOT_REQUIRED:-/var/run/reboot-required}"
+STATE_DIR="${STATE_DIR:-/var/lib/reboot-gate}"
+BUSY_UNITS="${BUSY_UNITS:-}"
+CGROUP_FS="${CGROUP_FS:-/sys/fs/cgroup}"
+BOOT_ID_FILE="${BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
+LOCKS="${LOCKS:-/var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock /var/cache/apt/archives/lock}"
+PROC_LOCKS="${PROC_LOCKS:-/proc/locks}"
+WAIT_MAX="${WAIT_MAX:-1800}"
+POLL="${POLL:-60}"
+STALE_DAYS="${STALE_DAYS:-7}"
+
+DRY=0
+case "${1:-}" in
+  '') ;;
+  --dry-run) DRY=1 ;;
+  *) echo "usage: reboot-gate [--dry-run]" >&2; exit 2 ;;
+esac
+
+for v in WAIT_MAX POLL STALE_DAYS; do
+  if ! [[ ${!v} =~ ^[0-9]+$ ]]; then echo "reboot-gate: $v must be a non-negative integer, got '${!v}'" >&2; exit 2; fi
+done
+
+log() {
+  if [ "$DRY" -eq 0 ]; then logger -t reboot-gate -p daemon.info -- "$*" 2>/dev/null; fi
+  echo "$*"
+}
+# note: a probe's reading, printed in dry-run only (the loop logs blockers).
+note() { if [ "$DRY" -eq 1 ]; then echo "  probe $*"; fi; }
+
+BLOCKERS=()
+block() { BLOCKERS+=("$1"); }
+have() { command -v "$1" >/dev/null 2>&1; }
+
+probe_sessions() {
+  local out n
+  if ! have loginctl || ! out=$(loginctl list-sessions --no-legend 2>/dev/null); then
+    block "probe-error:sessions"; note "sessions: error"; return
+  fi
+  n=$(printf '%s\n' "$out" | grep -c '[^[:space:]]')
+  note "sessions: $n"
+  if [ "$n" -gt 0 ]; then
+    block "${n}-login-session(s)"
+    # columns: SESSION UID USER SEAT TTY
+    printf '%s\n' "$out" | awk 'NF { print "session " $1 " user " $3 }' | while IFS= read -r l; do log "in flight: $l"; done
+  fi
+}
+
+probe_apt_units() {
+  local out n line i=0 u state
+  local units=(apt-daily.service apt-daily-upgrade.service)
+  if ! have systemctl; then block "probe-error:apt-units"; note "apt units: systemctl missing"; return; fi
+  out=$(systemctl is-active "${units[@]}" 2>/dev/null)   # exit code ignored: inactive is non-zero
+  n=$(printf '%s\n' "$out" | grep -c '')
+  if [ -z "$out" ] || [ "$n" -ne 2 ]; then
+    block "probe-error:apt-units"; note "apt units: unexpected output ($n lines)"; return
+  fi
+  while IFS= read -r line; do
+    u="${units[$i]%.service}"; i=$((i + 1)); state="$line"
+    note "apt unit $u: $state"
+    case "$state" in
+      active|activating|deactivating|reloading|refreshing) block "apt-unit:${u}-${state}" ;;
+    esac
+  done <<< "$out"
+}
+
+probe_locks() {
+  local p ino key rc
+  if [ ! -r "$PROC_LOCKS" ]; then block "probe-error:locks"; note "locks: $PROC_LOCKS unreadable"; return; fi
+  if ! have stat; then block "probe-error:locks"; note "locks: stat missing"; return; fi
+  for p in $LOCKS; do
+    if [ ! -e "$p" ]; then note "lock $p: absent (not held)"; continue; fi
+    if ! ino=$(stat -c %i "$p" 2>/dev/null) || ! [[ $ino =~ ^[0-9]+$ ]]; then
+      block "probe-error:locks"; note "lock $p: stat failed"; continue
+    fi
+    key="inode $ino"
+    # /proc/locks: "1: POSIX  ADVISORY  WRITE 1234 fd:00:131090 0 EOF"; a waiter
+    # has "->" after the "N:" and shifts every field by one. Match the part of
+    # the device:inode field after the last colon.
+    if awk -v k="$ino" '{ i = ($2 == "->") ? 3 : 2; n = split($(i + 4), a, ":"); if (a[n] == k) f = 1 } END { exit f ? 0 : 1 }' "$PROC_LOCKS" 2>/dev/null; then
+      block "lock:$p"; note "lock $p: HELD ($key)"
+    else
+      rc=$?
+      if [ "$rc" -ne 1 ]; then block "probe-error:locks"; note "lock $p: awk failed"; else note "lock $p: free ($key)"; fi
+    fi
+  done
+}
+
+# count_procs DIR: sets NPROCS to the total lines of every cgroup.procs under
+# DIR (the cgroup and its children); returns 1 if anything cannot be read.
+count_procs() {
+  local dir="$1" files f c
+  NPROCS=0
+  [ -d "$dir" ] && [ -r "$dir" ] || return 1
+  files=$(find "$dir" -name cgroup.procs 2>/dev/null) || return 1
+  [ -n "$files" ] || return 1
+  while IFS= read -r f; do
+    [ -r "$f" ] || return 1
+    c=$(wc -l < "$f" 2>/dev/null) || return 1
+    [[ $c =~ ^[0-9]+$ ]] || return 1
+    NPROCS=$((NPROCS + c))
+  done <<< "$files"
+  return 0
+}
+
+probe_busy_units() {
+  local u out line load active cg any=0
+  for u in $BUSY_UNITS; do
+    any=1
+    if [ "$u" = . ] || [ "$u" = .. ] || ! [[ $u =~ ^[A-Za-z0-9:_.@-]+$ ]]; then
+      block "probe-error:busy-unit"; note "busy unit '$u': invalid name"; continue
+    fi
+    if [[ $u != *.service ]]; then
+      block "probe-error:busy-unit"; note "busy unit '$u': a full unit name ending in .service is required"; continue
+    fi
+    if ! have systemctl || ! out=$(systemctl show -p LoadState -p ActiveState -p ControlGroup "$u" 2>/dev/null) || [ -z "$out" ]; then
+      block "probe-error:busy-unit:$u"; note "busy unit $u: systemctl show failed"; continue
+    fi
+    load=""; active=""; cg=""
+    while IFS= read -r line; do
+      case $line in
+        LoadState=*) load=${line#LoadState=} ;;
+        ActiveState=*) active=${line#ActiveState=} ;;
+        ControlGroup=*) cg=${line#ControlGroup=} ;;
+      esac
+    done <<< "$out"
+    if [ "$load" != loaded ]; then
+      block "probe-error:busy-unit:$u"; note "busy unit $u: LoadState=${load:-unknown}, not loaded"; continue
+    fi
+    if [ -z "$cg" ]; then
+      case $active in
+        inactive|failed) note "busy unit $u: not running ($active)" ;;
+        *) block "probe-error:busy-unit:$u"; note "busy unit $u: ActiveState=${active:-unknown} but no ControlGroup" ;;
+      esac
+      continue
+    fi
+    if ! count_procs "$CGROUP_FS$cg"; then
+      block "probe-error:busy-unit:$u"; note "busy unit $u: cannot read cgroup $CGROUP_FS$cg"; continue
+    fi
+    note "busy unit $u: $NPROCS proc(s) in $cg"
+    if [ "$NPROCS" -gt 1 ]; then block "busy:$u($NPROCS procs)"; fi
+  done
+  if [ "$any" -eq 0 ]; then note "busy units: none configured"; fi
+  return 0
+}
+
+run_probes() {
+  BLOCKERS=()
+  probe_sessions
+  probe_apt_units
+  probe_locks
+  probe_busy_units
+}
+
+if [ "$DRY" -eq 0 ] && [ -e "$STATE_DIR/pending" ]; then
+  rm -f "$STATE_DIR/pending"
+  log "removed a pending record from an earlier request that reboot-gate-health never consumed"
+fi
+
+AGE_D=0
+PKGS=""
+if [ -f "$REBOOT_REQUIRED" ]; then
+  now=$(date +%s)
+  mt=$(stat -c %Y "$REBOOT_REQUIRED" 2>/dev/null) || mt=$now
+  [[ $mt =~ ^[0-9]+$ ]] || mt=$now
+  FS_FILE="$STATE_DIR/first-seen"
+  bid=$(cat "$BOOT_ID_FILE" 2>/dev/null)
+  seen=""; src=""
+  if [ -n "$bid" ] && [ -f "$FS_FILE" ] \
+     && [ "$(sed -n 's/^boot_id=//p' "$FS_FILE" | head -n 1)" = "$bid" ]; then
+    seen=$(sed -n 's/^seen=//p' "$FS_FILE" | head -n 1)
+    if [[ $seen =~ ^[0-9]+$ ]]; then src="first-seen"; else seen=""; fi
+  fi
+  if [ -z "$seen" ]; then
+    seen=$mt
+    if [ "$DRY" -eq 1 ]; then
+      src="flag mtime (no first-seen for this boot)"
+    else
+      src="flag mtime, recorded in first-seen"
+      if [ -z "$bid" ]; then log "FAIL: cannot read the boot id from $BOOT_ID_FILE"; exit 1; fi
+      mkdir -p "$STATE_DIR" || { log "FAIL: cannot create $STATE_DIR"; exit 1; }
+      if ! { printf 'boot_id=%s\nseen=%s\n' "$bid" "$seen" > "$FS_FILE.tmp" && mv -f "$FS_FILE.tmp" "$FS_FILE"; }; then
+        log "FAIL: cannot write $FS_FILE"; exit 1
+      fi
+    fi
+  fi
+  [ "$DRY" -eq 1 ] && echo "  age of the request counted from $src"
+  if [ "$now" -gt "$seen" ]; then AGE_D=$(( (now - seen) / 86400 )); fi
+  if [ -r "$REBOOT_REQUIRED.pkgs" ]; then PKGS=$(tr '\n' ' ' < "$REBOOT_REQUIRED.pkgs" 2>/dev/null); fi
+  PKGS="${PKGS% }"
+fi
+
+if [ ! -f "$REBOOT_REQUIRED" ]; then
+  if [ "$DRY" -eq 0 ]; then rm -f "$STATE_DIR/first-seen" "$STATE_DIR/first-seen.tmp"; fi
+  if [ "$DRY" -eq 1 ]; then run_probes; fi
+  log "no reboot required; nothing to do"
+  exit 0
+fi
+log "reboot pending (${AGE_D}d): ${PKGS:-unknown}"
+
+if [ "$DRY" -eq 1 ]; then
+  run_probes
+  if [ "${#BLOCKERS[@]}" -eq 0 ]; then log "would reboot"; else log "would defer: ${BLOCKERS[*]}"; fi
+  exit 0
+fi
+
+while :; do
+  run_probes
+  if [ "${#BLOCKERS[@]}" -eq 0 ]; then
+    mkdir -p "$STATE_DIR" || { log "FAIL: cannot create $STATE_DIR"; exit 1; }
+    {
+      echo "requested=$(date -Is)"
+      echo "kernel_before=$(uname -r)"
+      echo "pkgs=${PKGS}"
+      echo "age_days=${AGE_D}"
+    } > "$STATE_DIR/pending.tmp"
+    if ! mv -f "$STATE_DIR/pending.tmp" "$STATE_DIR/pending"; then log "FAIL: cannot write $STATE_DIR/pending"; exit 1; fi
+    log "nothing in flight; rebooting now"
+    sync
+    systemctl reboot
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$STATE_DIR/pending"   # no reboot happened; the next boot is not this request's
+      log "FAIL: systemctl reboot exited $rc"; exit 1
+    fi
+    exit 0
+  fi
+  if [ "$SECONDS" -lt "$WAIT_MAX" ]; then
+    log "waiting (${SECONDS}s): ${BLOCKERS[*]}"
+    sleep "$POLL"
+    continue
+  fi
+  log "DEFERRED, in flight: ${BLOCKERS[*]}; retrying at the next timer window"
+  if [ "$AGE_D" -ge "$STALE_DAYS" ]; then
+    log "WARNING: reboot deferred ${AGE_D} days; running an old kernel"
+    exit 1
+  fi
+  exit 0
+done

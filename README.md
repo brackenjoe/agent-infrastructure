@@ -416,7 +416,7 @@ user split moved them onto this table.
   decides. It reads only READMEs, so the repo check fails on an
   open-items heading in another Markdown file under the work and docs
   folders (changelogs excepted)
-- `tools/security-audit-*` and `tools/test-security-audit-run.sh`: the harness that runs
+- `tools/security-audit-*` and the two `tools/test-security-audit-*.sh`: the harness that runs
   cloudflare/security-audit-skill with the target's code under an
   OS-enforced sandbox (bubblewrap and a systemd user scope), and the step
   that promotes files out of an agent's scratch ([the harness](docs/security-audit-harness.md))

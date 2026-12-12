@@ -11,8 +11,12 @@ do not copy its `Protect*` and `Private*` lines into a user unit and
 count on them, since there some were accepted and not applied, and
 others stopped the unit from starting
 ([the agent server](../docs/agent-server.md), lessons). MIT, like the
-rest of the code here. `data-space` and its two units come from another
-host of the same setup, with its hard-coded mount path replaced by the template instance.
+rest of the code here. `data-space` and its two units come from another host of the same setup, with
+its hard-coded mount path replaced by the template instance. The `reboot-gate`
+files come from that same other host, where the kit they were made from has
+rebooted the host on its timer. This copy replaces that kit's service names
+with configuration and differs from it in three places that have not yet
+rebooted a host (the install notes below name them).
 
 | File | Goes to | Does |
 |---|---|---|
@@ -29,6 +33,13 @@ host of the same setup, with its hard-coded mount path replaced by the template 
 | `data-space@.service` | `/etc/systemd/system/` | a hardened oneshot that runs `data-space` on one volume; the instance is the mount path, `systemd-escape --path /srv/data` gives `srv-data`; the threshold is 80 unless a drop-in sets `DATA_SPACE_THRESHOLD` |
 | `data-space@.timer` | `/etc/systemd/system/` | starts that service 10 minutes after boot and every 5 minutes after |
 | `test-data-space.sh` | run in place | offline test of the script; stubs `df`, `mountpoint` and `stat` and contacts nothing; the units are only linted |
+| `reboot-gate` | `/usr/local/sbin/`, mode 0755, root | reboots the host when `/var/run/reboot-required` is set and nothing is in flight: no login session, no apt or dpkg work, no listed busy unit running more than one process; otherwise it waits up to 30 minutes and defers to the next window; it fails closed, so a probe that errors blocks the reboot; `--dry-run` runs unprivileged, prints every reading and the decision, and changes nothing |
+| `reboot-gate-health` | `/usr/local/sbin/`, mode 0755, root | after each boot, polls up to 180 seconds until the configured services are active, the configured ports answer the expected HTTP code, the optional tunnel endpoint is ready, and `systemctl --failed` is empty; with nothing configured, healthy means only "no failed unit"; it writes the verdict to `/var/lib/reboot-gate/last-boot` and exits 1 on a fail |
+| `reboot-gate.service` | `/etc/systemd/system/` | runs `reboot-gate` once, after the apt units; `BUSY_UNITS` is set by a drop-in |
+| `reboot-gate.timer` | `/etc/systemd/system/` | starts that service daily at 07:30 UTC; the only place the time is set, so read `systemctl cat apt-daily-upgrade.timer` and pick a time after its window |
+| `reboot-gate-health.service` | `/etc/systemd/system/` | runs `reboot-gate-health` at boot; its checks are set by a drop-in |
+| `99-no-auto-reboot` | `/etc/apt/apt.conf.d/`, mode 0644 | pins unattended-upgrades' own automatic reboot off |
+| `test-reboot-gate.sh` | run in place | offline test of both scripts and the units; stubs `systemctl`, `loginctl`, `logger`, `curl`, `uname`, `uptime` and `sync` and contacts nothing; the lock cases hold a real fcntl lock and need python3 |
 
 **As the operator, root** (`sudo -s`; the agent's account has no password
 and none of this is on its allowlist):
@@ -73,6 +84,76 @@ and put `threshold.conf` in it:
     Environment=DATA_SPACE_THRESHOLD=90
 
 then `systemctl daemon-reload`; `systemctl show -p Environment "data-space@$(systemd-escape --path /srv/data).service"` proves it took.
+
+To reboot a host only when it is quiet, install `reboot-gate`. It needs
+`failed-marker@.service` and its tmpfiles step from earlier in this README.
+As root, in the directory holding these files:
+
+    install -m 0755 reboot-gate reboot-gate-health /usr/local/sbin/
+    install -m 0644 reboot-gate.service reboot-gate.timer reboot-gate-health.service /etc/systemd/system/
+    install -m 0644 99-no-auto-reboot /etc/apt/apt.conf.d/
+    install -d -m 0755 /var/lib/reboot-gate
+    mkdir -p /etc/systemd/system/reboot-gate.service.d /etc/systemd/system/reboot-gate-health.service.d
+
+Put the failed-marker drop-in, as shown above, in both directories, as
+`failed-marker.conf`:
+
+    [Unit]
+    OnFailure=failed-marker@%n.service
+
+Name the units whose running jobs must not be cut in an optional
+`/etc/systemd/system/reboot-gate.service.d/busy.conf`, with full `.service`
+names (a template instance is written as its name, an at sign, the instance and
+`.service`):
+
+    [Service]
+    Environment="BUSY_UNITS=app.service worker.service"
+
+and what counts as healthy after boot in an optional
+`/etc/systemd/system/reboot-gate-health.service.d/checks.conf`:
+
+    [Service]
+    Environment="SERVICES=app web"
+    Environment="PORTS=8000 8001"
+    Environment="HTTP_EXPECT=200"
+
+`SERVICES` takes names as `systemctl is-active` does, so `app` here and
+`app.service` above are both fine. `TUNNEL_READY_URL` is set the same way for
+cloudflared's `/ready`. Do not list a service ordered after `multi-user.target`
+in `SERVICES`: the health unit is wanted by that target, so the service could
+not start until the check ended. Then, before enabling the timer:
+
+    systemctl daemon-reload
+    /usr/local/sbin/reboot-gate --dry-run
+    systemctl show -p OnFailure reboot-gate.service reboot-gate-health.service
+
+Read every probe line of the dry run. `OnFailure` shows the expanded name: `failed-marker@` followed by the unit's
+own name and a second `.service`, for each of the two units. Then:
+
+    systemctl enable reboot-gate-health.service
+    systemctl start reboot-gate-health.service; cat /var/lib/reboot-gate/last-boot
+
+The record should read `result=ok`; the `;` shows it on a fail too. Then:
+
+    systemctl enable --now reboot-gate.timer
+    systemctl list-timers reboot-gate.timer
+
+Any login session blocks the window, the operator's own ssh included. So does
+a tmux or screen left running from an ssh login, and a desktop login. If
+`/var/run/reboot-required` is already set, the host reboots at the next
+window. To hold that, `systemctl stop reboot-gate.timer`. A request that
+`reboot-gate` first saw 7 or more days ago, in the current boot, fails the
+unit when it is deferred again, which is how a host that never finds a quiet
+window gets noticed. `BUSY_UNITS` takes full
+`.service` names, counts the processes in the unit's cgroup and its child
+cgroups, and treats more than one as busy: list only a service that is one
+process when idle. Known gaps: the lock probe is tested offline against a real
+fcntl lock, but has not been exercised against a live apt run on a host. And
+three parts of `reboot-gate` are newer than the kit that has rebooted a host:
+the age of a request counted from when it was first seen, the busy unit's
+cgroup taken from `systemctl show`, and the lock matched by inode alone. They
+have run in the offline test and in `--dry-run` on one Ubuntu 24.04 host, not
+through a reboot. Run the dry run and read it before enabling the timer.
 
 **As the agent** (`sudo -iu claude`, then
 `export XDG_RUNTIME_DIR=/run/user/$(id -u)` so `systemctl --user` has a

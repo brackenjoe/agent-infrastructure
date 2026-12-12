@@ -1,0 +1,15 @@
+[Unit]
+Description=Reboot this host if updates need it and nothing is in flight
+After=apt-daily.service apt-daily-upgrade.service
+# Configuration is by a drop-in, reboot-gate.service.d/busy.conf, holding
+# [Service] and Environment="BUSY_UNITS=a.service b.service" (the units whose
+# running jobs must not be cut; see the header of reboot-gate).
+# On failure a marker can be written through a drop-in
+# reboot-gate.service.d/failed-marker.conf holding [Unit] and
+# OnFailure=failed-marker@%n.service (see failed-marker@.service in this
+# directory). OnFailure= is deliberately not in this file.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reboot-gate
+TimeoutStartSec=40min

@@ -1,0 +1,148 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Joe Fernandez
+#
+# reboot-gate-health: after every boot of this host (a timed reboot by
+# reboot-gate, any other reboot, a power cut) wait for the host to come back
+# and leave a record in STATE_DIR/last-boot. Installed to
+# /usr/local/sbin/reboot-gate-health, run by reboot-gate-health.service.
+#
+# Healthy means, all at once, for each check that is configured:
+#   SERVICES          every unit named is active
+#   PORTS             every port answers HTTP_EXPECT on http://127.0.0.1:PORT/
+#   TUNNEL_READY_URL  cloudflared's metrics /ready endpoint reports
+#                     readyConnections >= 1
+# and, always: `systemctl --failed` lists nothing. A check whose variable is
+# empty is skipped. With nothing configured, healthy means only "no failed
+# unit". It polls until healthy or WAIT_MAX. A fail exits 1, so the unit
+# fails and an OnFailure= drop-in can act on it.
+#
+# Environment (defaults in brackets):
+#   SERVICES []              space-separated unit names, for example "app web tunnel"
+#   PORTS []                 space-separated local ports, for example "8000 8001"
+#   HTTP_EXPECT [200]        the status code every port in PORTS must answer;
+#                            exactly three digits, or every run fails closed.
+#                            A service behind an access proxy may correctly
+#                            answer 403 locally, hence the setting.
+#   TUNNEL_READY_URL []      for example http://127.0.0.1:20241/ready
+#   STATE_DIR [/var/lib/reboot-gate]  WAIT_MAX [180 s]  POLL [5 s]
+# WAIT_MAX and POLL must be non-negative integers; a bad one logs a FAIL, makes
+# the run result=fail after one check, and the loop uses 180 and 5. WAIT_MAX
+# must stay below the unit's TimeoutStartSec (5 min): if systemd kills the
+# check, last-boot is not written. The offline test points these at temp paths.
+#
+# The unit is a oneshot wanted by multi-user.target, so multi-user.target waits
+# for it, and a service ordered After=multi-user.target cannot start until the
+# check ends. Do not list such a service in SERVICES: it would always fail.
+#
+# last-boot is key=value lines: checked boot kernel trigger kernel_before
+# requested result services http ready failed_units waited_s. services and
+# http are empty when SERVICES or PORTS is unset; ready is skipped when
+# TUNNEL_READY_URL is unset, else the readyConnections count.
+# trigger=timer when STATE_DIR/pending (written by reboot-gate just before it
+# rebooted) exists, else other; pending is removed.
+set -u
+
+STATE_DIR="${STATE_DIR:-/var/lib/reboot-gate}"
+WAIT_MAX="${WAIT_MAX:-180}"
+POLL="${POLL:-5}"
+TUNNEL_READY_URL="${TUNNEL_READY_URL:-}"
+PORTS="${PORTS:-}"
+SERVICES="${SERVICES:-}"
+HTTP_EXPECT="${HTTP_EXPECT:-200}"
+
+log() { logger -t reboot-gate-health -p daemon.info -- "$*" 2>/dev/null; echo "$*"; }
+
+CONFIG_OK=1
+for v in WAIT_MAX POLL; do
+  if ! [[ ${!v} =~ ^[0-9]+$ ]]; then
+    log "FAIL: $v must be a non-negative integer, got '${!v}'"
+    CONFIG_OK=0
+    case $v in WAIT_MAX) WAIT_MAX=180 ;; POLL) POLL=5 ;; esac
+  fi
+done
+if ! [[ $HTTP_EXPECT =~ ^[0-9]{3}$ ]]; then
+  log "FAIL: HTTP_EXPECT must be exactly three digits, got '$HTTP_EXPECT'"
+  CONFIG_OK=0
+fi
+
+check_once() {
+  local s st p code body n out
+  OK=1; SVC_STR=""; HTTP_STR=""; READY_N=skipped; FAILED_STR=none
+  [ "$CONFIG_OK" -eq 1 ] || OK=0
+  for s in $SERVICES; do
+    st=$(systemctl is-active "$s" 2>/dev/null | head -n 1)
+    [ -n "$st" ] || st=unknown
+    SVC_STR="$SVC_STR${SVC_STR:+ }$s:$st"
+    [ "$st" = active ] || OK=0
+  done
+  for p in $PORTS; do
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$p/" 2>/dev/null)
+    [ -n "$code" ] || code=none
+    HTTP_STR="$HTTP_STR${HTTP_STR:+ }$p:$code"
+    [ "$code" = "$HTTP_EXPECT" ] || OK=0
+  done
+  if [ -n "$TUNNEL_READY_URL" ]; then
+    body=$(curl -fsS --max-time 2 "$TUNNEL_READY_URL" 2>/dev/null) || body=""
+    n=$(printf '%s' "$body" | sed -n 's/.*"readyConnections"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    READY_N="${n:-0}"
+    [ "$READY_N" -ge 1 ] || OK=0
+  fi
+  # fail closed: systemctl itself failing is a failure, not "no failed units"
+  if out=$(systemctl --failed --no-legend --plain 2>/dev/null); then
+    out=$(printf '%s\n' "$out" | awk 'NF { print $1 }' | tr '\n' ' ')
+    out="${out% }"
+    if [ -n "$out" ]; then FAILED_STR="$out"; OK=0; fi
+  else
+    FAILED_STR="probe-error"; OK=0
+  fi
+}
+
+OK=0; SVC_STR=""; HTTP_STR=""; READY_N=skipped; FAILED_STR=none
+start=$SECONDS
+while :; do
+  check_once
+  [ "$OK" -eq 1 ] && break
+  [ "$CONFIG_OK" -eq 1 ] || break
+  [ $((SECONDS - start)) -ge "$WAIT_MAX" ] && break
+  sleep "$POLL"
+done
+waited=$((SECONDS - start))
+
+if [ "$OK" -eq 1 ]; then result=ok; else result=fail; fi
+kernel=$(uname -r)
+trigger=other; kb=""; req=""
+if [ -f "$STATE_DIR/pending" ]; then
+  trigger=timer
+  kb=$(sed -n 's/^kernel_before=//p' "$STATE_DIR/pending" | head -n 1)
+  req=$(sed -n 's/^requested=//p' "$STATE_DIR/pending" | head -n 1)
+fi
+
+rc=0
+if mkdir -p "$STATE_DIR" 2>/dev/null; then
+  {
+    echo "checked=$(date -Is)"
+    echo "boot=$(date -d "$(uptime -s)" -Is)"
+    echo "kernel=$kernel"
+    echo "trigger=$trigger"
+    echo "kernel_before=$kb"
+    echo "requested=$req"
+    echo "result=$result"
+    echo "services=$SVC_STR"
+    echo "http=$HTTP_STR"
+    echo "ready=$READY_N"
+    echo "failed_units=$FAILED_STR"
+    echo "waited_s=$waited"
+  } > "$STATE_DIR/last-boot.tmp"
+  if chmod 0644 "$STATE_DIR/last-boot.tmp" && mv -f "$STATE_DIR/last-boot.tmp" "$STATE_DIR/last-boot"; then
+    rm -f "$STATE_DIR/pending"
+  else
+    log "FAIL: cannot write $STATE_DIR/last-boot"; rc=1
+  fi
+else
+  log "FAIL: cannot create $STATE_DIR"; rc=1
+fi
+
+log "boot check: result=$result kernel=$kernel trigger=$trigger services=[$SVC_STR] http=[$HTTP_STR] ready=$READY_N failed_units=$FAILED_STR waited=${waited}s"
+[ "$result" = ok ] || rc=1
+exit "$rc"

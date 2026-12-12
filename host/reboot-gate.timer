@@ -1,0 +1,16 @@
+[Unit]
+Description=Daily reboot window
+
+[Timer]
+# The only place the reboot time is set: 07:30 UTC daily. On the Ubuntu 24.04
+# host this came from, apt-daily-upgrade.timer starts between 06:00 and 07:00
+# (OnCalendar 6:00, RandomizedDelaySec=60m, that host's clock on UTC), so
+# 07:30 clears it. Read yours with `systemctl cat apt-daily-upgrade.timer`
+# and pick a time after its window. apt-daily.timer (downloads) can run at
+# any hour, which is why reboot-gate still checks the apt and dpkg locks.
+OnCalendar=*-*-* 07:30:00 UTC
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

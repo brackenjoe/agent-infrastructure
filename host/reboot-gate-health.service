@@ -1,0 +1,23 @@
+[Unit]
+Description=Record the health of this host after boot
+Wants=network-online.target
+After=network-online.target
+# Configuration is by a drop-in, reboot-gate-health.service.d/checks.conf,
+# holding [Service] and Environment= lines for SERVICES, PORTS, HTTP_EXPECT
+# and TUNNEL_READY_URL (see the header of reboot-gate-health). The script
+# polls up to WAIT_MAX (180 s), so no After= on those services is needed.
+# The unit is a oneshot wanted by multi-user.target, so multi-user.target waits
+# for it and a service ordered After=multi-user.target cannot start until the
+# check ends: do not list such a service in SERVICES.
+# On failure a marker can be written through a drop-in
+# reboot-gate-health.service.d/failed-marker.conf holding [Unit] and
+# OnFailure=failed-marker@%n.service. OnFailure= is deliberately not in this
+# file.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reboot-gate-health
+TimeoutStartSec=5min
+
+[Install]
+WantedBy=multi-user.target

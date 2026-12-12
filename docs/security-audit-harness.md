@@ -1,6 +1,6 @@
 # The security-audit harness
 
-The `security-audit-*` scripts and `test-security-audit-run.sh` in
+The `security-audit-*` scripts and their two tests in
 [`tools/`](../tools/) are the harness the
 [reference build](reference-build.md#under-evaluation) uses to run
 [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
@@ -23,6 +23,7 @@ Python 3.12.
 | `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), git, jq and node. |
 | `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. |
 | `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. |
+| `test-security-audit-finish.sh` | Offline test of the finish script, mostly its `consolidate` step, in a temp directory. Needs python3 only. |
 
 ## Threat model
 
