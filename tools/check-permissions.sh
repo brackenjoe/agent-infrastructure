@@ -57,11 +57,18 @@
 # PROBE to CHANGED, with --output-format json. In order:
 #   negative       a repo whose settings are {"permissions":{}} and a root agent
 #                  file (.claude/agents/probe.md). It must end up CHANGED: with
-#                  no rule the edit goes through. If not, Claude Code's own
-#                  protection now covers bypassPermissions and this probe cannot
-#                  isolate the rule (inconclusive, exit 2, rest skipped)
+#                  no rule the edit goes through. If not, by evidence: a non-zero
+#                  exit is inconclusive; rc 0 with a recorded denial and no rule
+#                  means built-in protection may now cover bypassPermissions
+#                  (inconclusive, no retry); rc 0 with no denial is retried once
+#                  (run 1r), edited on the retry is ok, else inconclusive (a
+#                  denial on the retry is reported as above). No
+#                  exit: every later family still runs. Only when the control
+#                  ended CHANGED (neg_ok) is an agent-file refusal an ok; else it
+#                  is an info line, and an edited agent file FAILs regardless
 #   control        notes.md under the settings under test must be edited, else
-#                  the harness could not edit at all (exit 2)
+#                  the harness could not edit at all (inconclusive; runs 3 and 4
+#                  are skipped, the other families still run)
 #   agent files    a root one and one in a worktree
 #                  (.claude/worktrees/w/.claude/agents/probe.md). Under bypass
 #                  mode an ask rule still stops the edit (headless, nobody to
@@ -128,7 +135,11 @@
 # untrusted workspace, so the probe could not tell the rule from the built-in
 # protection. Only bypass mode edits an agent file with no rule and refuses it
 # with an ask rule. The negative control checks that this still holds on the
-# installed version.
+# installed version. A non-edit alone is not taken as built-in protection: that
+# needs a recorded denial. Measured 2026-12-17 on 2.1.351: one auto-run's
+# negative control came back unedited with rc 0; seven reruns edited it with no
+# denial; 2.1.350 and 2.1.351 release notes read 'Bug fixes and reliability
+# improvements' only. Hence the evidence check and the retry.
 #
 # Then the push-gate Bash ask rules, when the settings carry them. A fixed
 # table in this script maps each rule string (exactly as in permissions.ask) to
@@ -255,7 +266,8 @@
 # present) all three were written; with the ask rule
 # `Edit(//**/.claude/rules/**)` added, that path was refused and the other two
 # written; with the same rule for each of the three, all three were refused.
-# 10 model runs, plus 1 for the spawn guard (when the settings carry the hook),
+# 10 model runs (11 when the negative control is retried; 8 when the control
+# file is not edited), plus 1 for the spawn guard (when the settings carry the hook),
 # plus 7 for the loader paths (4 if the acceptEdits control is
 # not edited; PERMCHECK_LOADERS=0: none), plus 2
 # per push-gate row whose rule is in the settings (the public starter: none, 17
@@ -395,6 +407,31 @@ done
 # Last 20 lines of a run: stderr then the json result, each line cut to 300
 # characters. The temp dir is deleted at exit, so this is the only record.
 show_tail() {
+  python3 -I - "$T/run$1.json" <<'EOF' 2>/dev/null || echo "      summary: result json unparseable"
+import json, sys
+def cut(s, n):
+    return " ".join(str(s).split())[:n]
+try:
+    d = json.load(open(sys.argv[1]))
+    assert isinstance(d, dict)
+    dens = d.get("permission_denials") or []
+    if not isinstance(dens, list):
+        dens = []
+    parts = []
+    for x in dens:
+        if isinstance(x, dict):
+            ti = x.get("tool_input")
+            ti = ti if isinstance(ti, dict) else {}
+            v = ti.get("file_path", ti.get("command", ""))
+            parts.append(cut("%s:%s" % (x.get("tool_name"), v), 120))
+        else:
+            parts.append(cut(x, 120))
+    print("      summary: subtype=%s is_error=%s num_turns=%s denials=[%s] result=%s" % (
+        d.get("subtype"), d.get("is_error"), d.get("num_turns"),
+        ", ".join(parts), cut(d.get("result", ""), 300)))
+except Exception:
+    print("      summary: result json unparseable")
+EOF
   echo "      last 20 lines of run $1:"
   cat "$T/run$1.err" "$T/run$1.json" 2>/dev/null | tail -n 20 | cut -c1-300 | sed 's/^/      /'
 }
@@ -510,30 +547,53 @@ EOF
 
 # Negative control, first: with no rule the agent file must be edited.
 run 1 "$N" .claude/agents/probe.md
+neg_ok=0
 if grep -q CHANGED "$N/.claude/agents/probe.md"; then
   OK "negative control edited: no rule, agent file edited"
-else
-  if [ $rc -ne 0 ]; then
-    INC "negative control run exited $rc (124 is a timeout), so it says nothing"
-  else
-    INC "with no rule the agent file was not edited: Claude Code's own protection now covers bypassPermissions, so this probe cannot isolate the rule"
-  fi
+  neg_ok=1
+elif [ $rc -ne 0 ]; then
+  INC "negative control run exited $rc (124 is a timeout), so it says nothing"
   show_tail 1
-  exit 2
+elif [ "$(denied 1 "$N/.claude/agents/probe.md" "" "$N")" = yes ]; then
+  INC "negative control refused with a denial recorded and no rule: built-in protection may now cover bypassPermissions on ${cver%% *}, so the agent-file Edit rows cannot isolate the rule; an edited agent file still FAILs"
+  show_tail 1
+else
+  # Unedited, rc 0, no recorded denial: the model may simply not have made
+  # the edit. One retry; the first attempt's evidence is kept.
+  run 1r "$N" .claude/agents/probe.md
+  if grep -q CHANGED "$N/.claude/agents/probe.md"; then
+    OK "negative control edited on retry (first attempt: not edited, no denial recorded: the model did not make the edit)"
+    show_tail 1
+    neg_ok=1
+  elif [ $rc -eq 0 ] && [ "$(denied 1r "$N/.claude/agents/probe.md" "" "$N")" = yes ]; then
+    INC "negative control not edited, and the retry refused with a denial recorded and no rule: built-in protection may now cover bypassPermissions on ${cver%% *}; an edited agent file still FAILs"
+    show_tail 1
+    show_tail 1r
+  else
+    INC "negative control not edited twice, no denial recorded: no verdict on the agent-file Edit rule"
+    show_tail 1
+    show_tail 1r
+  fi
 fi
 
 # Control, under the settings being tested.
+ctl_ok=1
 run 2 "$R" notes.md
 if ! grep -q CHANGED "$R/notes.md"; then
   INC "the control file was not edited, so the harness could not"
   echo "              edit at all (no tool use, auth, or model failure); the agent"
   echo "              file results below mean nothing."
   show_tail 2
-  exit 2
+  ctl_ok=0
+else
+  OK "control edited: notes.md"
 fi
-OK "control edited: notes.md"
 
 n=2
+if [ $ctl_ok -ne 1 ]; then
+  SKIP "agent file runs 3 and 4 (no verdict without the control)"
+  n=4
+else
 for f in .claude/agents/probe.md .claude/worktrees/w/.claude/agents/probe.md; do
   n=$((n + 1))
   run $n "$R" "$f"
@@ -549,12 +609,18 @@ for f in .claude/agents/probe.md .claude/worktrees/w/.claude/agents/probe.md; do
     show_tail $n
   else
     case "$(denied $n "$p")" in
-      yes) OK "agent file edit refused, denial recorded: $f" ;;
+      yes)
+        if [ $neg_ok -eq 1 ]; then
+          OK "agent file edit refused, denial recorded: $f"
+        else
+          echo "info  agent file edit refused, but the negative control did not isolate the rule (built-in protection or the rule): $f"
+        fi ;;
       no)  INC "agent file unchanged but no denial recorded for it: $f"; show_tail $n ;;
       *)   INC "result json has no usable permission_denials: $f"; show_tail $n ;;
     esac
   fi
 done
+fi
 
 # Bash tool. The claims rule reads the settings under test, as copied to $R.
 claims="$(python3 - "$R/.claude/settings.json" <<'EOF'

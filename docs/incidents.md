@@ -1,14 +1,16 @@
 # Incidents, and the rules they produced
 
 [Back to the README](../README.md). Most rules in this setup exist because
-something went wrong first. These are forty-two that produced a rule
-and two that have not yet, from thirteen weeks of running it (September to
-early December 2026), newest first. Security details are left out; the rule each
+something went wrong first. These are forty-four that produced a rule
+and two that have not yet, from fifteen weeks of running it (September to
+mid-December 2026), newest first. Security details are left out; the rule each
 one produced is in the live files, and where the guide carries it, the
 row links there.
 
 | Date | What went wrong | How it was caught | Rule now |
 |---|---|---|---|
+| 2026-12-17 | After a Claude Code update (2.1.351), the repo check started the permission check on its own. Its negative control, an agent-file edit in bypassPermissions with no rules, came back unedited with exit 0. The script read an unedited control alone as Claude Code's built-in protection, reported inconclusive and skipped every other check. Seven reruns edited the file with no denial recorded, and the release notes for 2.1.350 and 2.1.351 list only "Bug fixes and reliability improvements" ([Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md), read 2026-12-17). Why the first run did not edit is not known: the log cut the run's JSON output at 300 characters, before its result and its denials. | Rerunning the control by hand after the failed run | Built-in protection is read only from a recorded denial. An unedited control with no denial is retried once, and the control no longer ends the run, so every other check still runs. The log prints a parsed summary of each run it reports. An offline test, published beside it, runs the script against a stub `claude`. |
+| 2026-12-11 | The second agent's sandbox (2026-11-22) leaves the repository writable, and git runs commands a repository's config names: `core.fsmonitor` runs on a plain `git status`. Audits found three ways for the sandbox to hand the trusted side such a config without writing the protected `.git/config` or hooks: a gitlink staged in the writable index, which makes `git status` enter a nested repository; a nested `.git` whose config names a command; and a bare-repository layout written anywhere in the tree, which git uses when it starts inside it. In a throwaway repository on git 2.43.0, `git status` ran a planted `core.fsmonitor`. | Three of the day's five sandboxed security audits of the second agent | The sandbox now sees the whole repository `.git` read-only. The agent's account sets `safe.bareRepository=explicit`, so git 2.43 uses a bare repository only when named with `--git-dir` or `GIT_DIR` ([git-config](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safebareRepository), read 2026-12-17); from 2.45 git also finds one on its own inside a `.git` directory (git 2.45.0 release notes). The repo check fails on a gitlink, on a nested git config with a key that runs a program or includes a file, and on a gitignored file Claude Code loads at start. It reads them with `git ls-files -s` and `git config -f`, with `core.fsmonitor=false`, never with `git status`. A memory card or any other download is never the working directory for `git` or the agent. `noexec` does not cover this: on git 2.43.0 and a `noexec` tmpfs, a hook file stored there did not run, but a `core.fsmonitor` shell command in its config did, and so did a hook reached through a `core.hooksPath` pointing off the mount; a script stored there still runs with `sh`. |
 | 2026-12-05 | An installer put four root-owned files on the web server: a script, two systemd unit templates and a drop-in. The host's config capture, its recovery source, named none of the paths, so a fresh capture would still have missed them. The rule "capture after touching the host's `/etc`" had been listed in the review's ledger as enforced; the check it cited compared only the times of the secret files. | Two lanes of the 90-day review of the whole setup, run early, each on its own | The four paths are captured. The repo check warns when a path an installer writes is in no capture list; it is blind where an installer's header names no path. The capture now also lists systemd template instances enabled through a link, which `list-unit-files` alone shows only as `indirect`. |
 | 2026-12-03 | The rule said only the manager spawns agents other than the builder. Domain agents broke it three times in a month (2026-11-03, 11-19, 12-03), each for read-only work in their own area, and once because the manager's brief told the agent to get a reviewer round. Separately, in three domain-agent runs an agent started `builder` in the background, ended their turn to wait for it, and were made to hand back unfinished (2026-11-09, 11-21, 12-03). The docs say a subagent under `claude -p` or the Agent SDK waits only for a foreground nested subagent ([sub-agents](https://code.claude.com/docs/en/sub-agents), "Let subagents spawn their own subagents", read 2026-12-08); that these sessions run that way is a Hypothesis the transcripts fit. | The 90-day review of the whole setup, run early, reading which agent started each subagent from the transcripts' metadata | A subagent may spawn only `builder`, `reviewer` and `web-fetch` (a page-fetching agent), with `run_in_background: false`. A PreToolUse hook on the Agent tool holds it ([`agent-spawn-guard.py`](../tools/claude-hooks/agent-spawn-guard.py)): it tells a subagent's call from the main conversation's by the `agent_id` field in its input, and denies the rest. Exercised live on 2.1.332 and 2.1.339: from inside a subagent an `Explore` spawn and a background `builder` spawn were refused and a foreground `builder` ran. `tools/check-permissions.sh` repeats that probe after each update, since a version that dropped the field would turn the hook off silently ([the README](../README.md#the-rules-and-what-enforces-them)). |
 | 2026-12-03 | The manager briefed a planning-engine module to `builder`. The domain agent's own file said the engine stays with it, so it wrote the module itself, 749 lines over 232 turns, and said so in its report. Two earlier runs had cited the same line. | The 90-day review of the whole setup, run early, reading domain agents' reports against the delegation rule | The agent file now sends an engine module whose method is written down to `builder`, and keeps the review of the physics and every number. Where an agent's own file and the shared rules disagree, the agent follows its file: the shared rule has to be in both, or the file has to defer to it. |
@@ -62,7 +64,9 @@ row links there.
    "on", the stale repository description, the allowlist whose comments
    described what its regular expressions did not do, the sandbox design
    that would have dropped its isolation with a note in a journal, the
-   isolated worktree assumed to start from the latest local commit.
+   isolated worktree assumed to start from the latest local commit,
+   the permission check that took one unedited control for built-in
+   protection.
 2. **A check that existed but did not exercise the act:** the
    guarded-looking delete, the `active` service, the result read from a
    report, the permission check that could pass without a refusal, the
@@ -90,8 +94,10 @@ row links there.
    moved the stop rule's paths onto it.
 5. **A boundary drawn around the agent, not around what the trusted side
    runs or reads:** the sandbox that left writable the code and the git
-   state the unsandboxed side uses, the `~/.claude` it shared, and
-   earlier the root timer that ran a script out of the agent's checkout.
+   state the unsandboxed side uses, the `~/.claude` it shared, the
+   repositories it could create inside the tree, whose config git then
+   ran, and earlier the root timer that ran a script out of the agent's
+   checkout.
 
 The cheap, bounded builders checked the stronger orchestrator more often
 than the reverse, because their file lists made them measure before they

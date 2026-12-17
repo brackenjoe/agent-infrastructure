@@ -123,10 +123,11 @@ the API rather than exercised, since a test push would be a public act.
   new tag, and with contents write it can create a release; neither is
   blocked here.
 - **Secret Protection and push protection on.** Push protection blocks a
-  commit carrying a known provider token shape, including a commit made
-  in the web editor (GitHub Docs, About push protection, read
-  2026-10-17). It knows providers' token shapes only; host names,
-  addresses and your own private terms are your scanner's job.
+  commit carrying a secret it recognises (provider token shapes, generic
+  patterns, and custom patterns you define), including a commit made in
+  the GitHub UI (GitHub Docs, About push protection, Supported push
+  surfaces, read 2026-12-17). Host names, addresses and your own private
+  terms are your scanner's job unless you write custom patterns for them.
 - **Private vulnerability reporting on**, so a security problem has
   somewhere to go that is not an issue ([SECURITY.md](../SECURITY.md)).
 - **A checks workflow on every pull request**

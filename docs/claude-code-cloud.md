@@ -1,6 +1,6 @@
 # Claude Code in the cloud
 
-Phase 1 of [Set it up in the cloud](https://raw.githubusercontent.com/brackenjoe/agent-infrastructure/2026.12.10.1/docs/cloud.md), for Claude Code. Written
+Phase 1 of [Set it up in the cloud](https://raw.githubusercontent.com/brackenjoe/agent-infrastructure/2026.12.17.1/docs/cloud.md), for Claude Code. Written
 for the AI guiding the person. Written against Anthropic's docs read on
 2026-10-16: [Get started with cloud sessions](https://code.claude.com/docs/en/web-quickstart)
 and [Configure cloud environments](https://code.claude.com/docs/en/cloud-environments).
@@ -8,8 +8,9 @@ If a screen differs, those pages win.
 
 ## Before you start
 
-- **Plan.** Cloud sessions need Claude Pro, Max, Team or Enterprise (for
-  Enterprise, a premium or Chat + Claude Code seat). If the person has none,
+- **Plan.** Cloud sessions need Claude Pro, Max, Ultra, Team or
+  Enterprise (for Enterprise, a seat that includes Claude Code; Get
+  started with cloud sessions, re-read 2026-12-17). If the person has none,
   stop: they upgrade in claude.ai settings themselves, never through you.
 - **Team or Enterprise.** An owner of their Claude organization may first
   have to turn on the GitHub connector. If the GitHub step shows "GitHub
@@ -39,7 +40,7 @@ If a screen differs, those pages win.
    anything, the safest way to watch a first run. Cloud sessions do not
    offer Manual or Bypass modes. Then paste, word for word, the Phase 2
    prompt from
-   https://raw.githubusercontent.com/brackenjoe/agent-infrastructure/2026.12.10.1/docs/cloud.md
+   https://raw.githubusercontent.com/brackenjoe/agent-infrastructure/2026.12.17.1/docs/cloud.md
    as the first message; the session starts when it is sent.
 6. **What they will see.** The session may ask to run `curl` to read the
    guide; approve it. Then a plan: approve it if it lists the five files

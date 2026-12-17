@@ -3,7 +3,7 @@
 [Back to the README](../README.md).
 
 
-Put every machine on one Tailscale network. Join each server with a tagged auth key; tagged devices have key expiry off by default (Tailscale, Auth keys, read 2026-10-17). This tailnet uses grants:
+Put every machine on one Tailscale network. Join each server with a tagged auth key; tagged devices have key expiry off by default (Tailscale, Auth keys, read 2026-12-17). This tailnet uses grants:
 
 ```json
 {
@@ -38,9 +38,9 @@ Nothing grants `tag:agents` a path to `tag:tak`, and a test says so; check the T
 
 **Tag every server, including one you signed in yourself.** A device signed in with your own login is not tagged: it is `autogroup:member` and `autogroup:self`, so a rule meant for your phone and laptop covers it too. Here the TAK server had been signed in that way, and reached the agent server, the web server and every personal device on every port, and could use the SSH rule, until it was tagged `tag:tak` (2026-11-01). After tagging, probe from each server: a port that times out was dropped by the policy, and one that is refused reached the host.
 
-- A tagged node is not `autogroup:member`. A rule with that source never matches your servers (Tailscale, Kubernetes operator Funnel page, read 2026-10-17).
+- A tagged node is not `autogroup:member`. A rule with that source never matches your servers: `autogroup:member` is users who are members of the tailnet (Tailscale, Tailnet policy file syntax, read 2026-12-17), and tagging a device removes its user identity (Tailscale, Tags, read 2026-12-17).
 - An `ssh` block is not network access, and does nothing unless the target runs Tailscale SSH. The web server here does not; it uses system sshd over the tcp:22 grant.
-- Taildrop refuses tagged nodes (Tailscale, Taildrop, read 2026-10-17). Pull files over SFTP (Termius on the phone, here).
+- Taildrop refuses tagged nodes (Tailscale, Taildrop, read 2026-12-17). Pull files over SFTP (Termius on the phone, here).
 
 **SSH.** On each target, create `deploy` with `adduser --disabled-password`, holding one key made for that target alone. Its sudo is an allowlist of the deploy's exact commands, not `NOPASSWD: ALL` ([the web server](web-server.md#the-deploy-account)). Revoke by deleting its line from `~deploy/.ssh/authorized_keys`. On the agent server:
 

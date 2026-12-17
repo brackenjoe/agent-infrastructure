@@ -157,7 +157,7 @@ it ignores that signal, with no note.
 
 ## What repeated runs taught
 
-From seven re-audits here between 2026-11-21 and 2026-11-23. The skill's
+From re-audits here between 2026-11-21 and 2026-12-11. The skill's
 method has a parent agent spawn reconnaissance agents, then hunters that
 look for defects, verifiers that reproduce each one, and a critic;
 `land` copies a finished run's records into the repository.
@@ -185,6 +185,19 @@ look for defects, verifiers that reproduce each one, and a critic;
 - **Read the verifier's fix, not the hunter's.** One hunter's fix would
   have mislabelled the owner's own uses of the same operation; the
   verifier found it.
+- **Build the backlog from every run's ledger, not the last report.** A
+  short script over every landed `coverage-ledger.json`, listing deferred
+  and blocked units, found about fifteen that no later run had taken up.
+- **Send a question about vendor behaviour to the official docs before
+  its verifier.** One fetch of the vendor's permissions page settled a
+  lead, and its verifier rejected it in 28 seconds. Count the fetch in
+  the budget.
+- **A check on the live tree must not set off the finding.** Looking for
+  planted gitlinks, the parent used `git ls-files -s` and `find`. `git
+  status` would have run any planted `core.fsmonitor`.
+- **Name the command behind a fact the owner gives.** "Nothing uses that
+  port" came from a grep for the number, and the code passed the port as
+  a variable.
 - **A budget of 10 covers one unit:** four reconnaissance agents, one
   hunter, two verifiers and one critic, with two in reserve.
 

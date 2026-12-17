@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are forty-four failures from thirteen weeks,
-forty-two of them with the rule they produced.
+[incidents](docs/incidents.md) are forty-six failures from fifteen weeks,
+forty-four of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -21,9 +21,9 @@ for the cloud path.
 
 | You want | Start with | You need |
 |---|---|---|
-| To try it, with no server | [Set it up in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/cloud.md): paste its prompt into the AI chat you already use, and it walks you through Claude Code in the cloud, or Codex | a GitHub account, and Claude Pro, Max or Team, or an Enterprise premium or Chat + Claude Code seat ([cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web), read 2026-10-17); for Codex, a ChatGPT plan that includes it, which [its page](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/codex-cloud.md) covers |
-| To run it on your own computer | [On one machine](#on-one-machine), below | Claude Code with a Claude plan or a Console account ([quickstart](https://code.claude.com/docs/en/quickstart), read 2026-10-17), and a git repository |
-| Agents running without you at the keyboard | [The agent server](docs/agent-server.md), then [the agent as its own user](docs/agent-account.md) | a spare Linux machine, and a Pro, Max, Team or Enterprise plan: Remote Control needs a claude.ai login (`/login`), API keys are not supported, and on Team and Enterprise an Owner must turn it on ([Remote Control](https://code.claude.com/docs/en/remote-control), read 2026-10-17) |
+| To try it, with no server | [Set it up in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.17.1/docs/cloud.md): paste its prompt into the AI chat you already use, and it walks you through Claude Code in the cloud, or Codex | a GitHub account, and Claude Pro, Max, Ultra or Team, or an Enterprise seat that includes Claude Code ([cloud sessions](https://code.claude.com/docs/en/claude-code-on-the-web), read 2026-12-17); for Codex, a ChatGPT plan that includes it, which [its page](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.17.1/docs/codex-cloud.md) covers |
+| To run it on your own computer | [On one machine](#on-one-machine), below | Claude Code with a Claude plan, a Console account or access through a supported cloud provider ([quickstart](https://code.claude.com/docs/en/quickstart), read 2026-12-17), and a git repository |
+| Agents running without you at the keyboard | [The agent server](docs/agent-server.md), then [the agent as its own user](docs/agent-account.md) | a spare Linux machine, and a Pro, Max, Ultra, Team or Enterprise plan: Remote Control needs a claude.ai login (`/login`), API keys are not supported, and on Team and Enterprise an Owner must turn it on ([Remote Control](https://code.claude.com/docs/en/remote-control), read 2026-12-17) |
 | Agents that deploy to other machines | [Network and access](docs/network.md), [the web server](docs/web-server.md), and [TAK Server integration](docs/tak-integration.md) if you run TAK | a private network such as Tailscale, and the machines |
 
 The first two rows are two ways to start with the same starter (Codex
@@ -111,7 +111,7 @@ Code and a git repository:
    starter somewhere else and merge by hand. From the repository root:
 
    ```
-   git clone --depth 1 --branch 2026.12.10.1 \
+   git clone --depth 1 --branch 2026.12.17.1 \
      https://github.com/brackenjoe/agent-infrastructure /tmp/ai
    cp /tmp/ai/starter/CLAUDE.md .
    cp -R /tmp/ai/starter/.claude .
@@ -124,7 +124,7 @@ Code and a git repository:
    {"ask": ["Edit(//**/.claude/agents/**)"]}}`. The `agent` setting makes
    `manager.md` the main session: its body replaces Claude Code's default
    system prompt, while `CLAUDE.md` still loads (sub-agents, read
-   2026-10-17).
+   2026-12-17).
 3. Start `claude` at the repository root and ask which agent it is and
    how it routes work. It should say it is `manager` and sends code to
    `builder`; if not, `.claude/settings.json` is not where the session
@@ -142,7 +142,7 @@ The starter is what the cloud walkthrough installs. As it grows:
 - **Set the builder's limits in its frontmatter.** `model: sonnet` makes
   the cheaper model its default, though a per-invocation `model`
   parameter overrides the frontmatter; `disallowedTools: Agent` means it
-  cannot spawn agents (sub-agents, read 2026-10-17). Its body tells it to
+  cannot spawn agents (sub-agents, read 2026-12-17). Its body tells it to
   edit only the files its brief lists and never to commit, push or touch
   a live host; those are instructions, not permissions, and the file says
   so. The reviewer's `disallowedTools` removes Edit and Write, and its
@@ -158,7 +158,7 @@ The starter is what the cloud walkthrough installs. As it grows:
   Anthropic-hosted cloud environment needs none of this: each runs in its
   own VM, which clones the repository
   ([Use Claude Code in the cloud](https://code.claude.com/docs/en/claude-code-on-the-web),
-  read 2026-10-17).
+  read 2026-12-17).
 - **Check the base of a subagent's worktree.** A subagent run with
   `isolation: worktree` branches from the default branch on the remote,
   not from your session's `HEAD`, unless `worktree.baseRef` is `"head"`
@@ -181,17 +181,20 @@ The starter is what the cloud walkthrough installs. As it grows:
   ([the agent server](docs/agent-server.md)).
 - **Deny destructive connector tools** in `.claude/settings.json`, under
   every name they take: `mcp__claude_ai_<server>__<tool>` where Claude
-  Code fetches the connector itself (permissions, MCP, read 2026-10-17),
+  Code fetches the connector itself (permissions, MCP, read 2026-12-17),
   and `mcp__<server>__<tool>` in a cloud session with one repository, as
-  seen here on 2026-10-17.
+  seen here on 2026-10-17. In a cloud thread in a project, a repository's
+  deny rules do not apply at all (settings, Settings in cloud sessions,
+  read 2026-12-17).
 - **Check what a script can check.** Write a repo check and make "the
   check passes" part of finishing a job. Ours fails when a tool has no row
   in the tool index (the row goes in before the job is pushed), a project has no README or no row in the machine
   record, a relative link is broken, a shell script has a lint warning, a
   worktree sat idle for a day, a captured config file differs from the
   live one, the installed sudo rules differ from their source, the
-  switch for the path-less-commit hook is off, the
-  permission check has not run since the last Claude Code update, an
+  switch for the path-less-commit hook is off, a gitlink or a
+  nested git config that names a command is in the tree, a file Claude
+  Code loads at start is gitignored, the permission check has not run since the last Claude Code update, an
   open-items heading ("Not done", "Still open", "Open items") sits in a
   docs file the list tool does not read, or anything untracked sits at the repo root. It warns when a path an
   installer writes on a host is in no capture list. When Claude Code has
@@ -228,7 +231,7 @@ for.
 ## In Codex
 
 The cloud walkthrough has a Codex path:
-[Codex in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.10.1/docs/codex-cloud.md)
+[Codex in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.17.1/docs/codex-cloud.md)
 writes project instructions in `AGENTS.md`, adapted from the starter's
 rule set. It does not install the manager, builder and reviewer roles:
 those files are Claude Code's and do not configure Codex. The rest of this
@@ -241,14 +244,16 @@ wrong or missing for it, a correction is welcome
 Most rules are instructions the model is trusted to follow. These are
 enforced by something other than the model. The Claude Code rows were
 checked with `tools/check-permissions.sh` on versions from 2.1.289 to
-2.1.339. The last passing run was 2026-12-08, on 2.1.339. Its probes grew on
+2.1.351. The last passing run was 2026-12-17, on 2.1.351. Its probes grew on
 2026-11-04, 2026-11-08, 2026-11-20 (the push-gate rules), 2026-11-26
 (the loader paths) and 2026-12-08 (the spawn guard), so the current set
-has run on 2.1.339 only. The rows
-were also read against the
+has run on 2.1.339, 2.1.349 and 2.1.351. On 2026-12-17 the negative
+control changed: it is judged on a recorded denial and retried once, and
+that form has run on 2.1.351 only ([incidents](docs/incidents.md)). The
+rows were also read against the
 [permissions](https://code.claude.com/docs/en/permissions) and
 [permission modes](https://code.claude.com/docs/en/permission-modes) docs,
-read 2026-10-17.
+read 2026-12-17.
 
 | Rule | Enforced by | Limits |
 |---|---|---|
@@ -256,7 +261,7 @@ read 2026-10-17.
 | Writing the other files Claude Code loads at start (`.claude/rules/`, `.claude/output-styles/`, `.claude/workflows/`) is refused in acceptEdits, and in bypassPermissions only once an ask rule names each path | Claude Code's own protection of `.claude` in acceptEdits, seen with empty settings; in bypassPermissions, an ask rule per path, such as `Edit(//**/.claude/rules/**)` | Measured on 2.1.330 (2026-11-26), headless, one run each, Edit tool only. Headless, a refusal is what a prompt becomes; that an interactive session asks a person is not shown. In bypassPermissions with no such rule all three were written. With the rule for `.claude/rules` alone, that path was refused and the other two were still written. With all three rules, all three were refused (also on 2.1.332, 2026-11-26). Default mode, auto mode, the Write tool and Bash writes are not probed. `starter/` does not carry the three rules. `tools/check-permissions.sh` reports these rows and they change its exit status only when your settings name the path |
 | The builder cannot spawn agents; the reviewer cannot edit or spawn | `disallowedTools` in their frontmatter | Bash remains in both, so "never commit" and "nothing you run writes" are rules the files state, not walls |
 | A subagent spawns only `builder`, `reviewer` and `web-fetch`, and only in the foreground | the PreToolUse hook [`agent-spawn-guard.py`](tools/claude-hooks/agent-spawn-guard.py) on the Agent tool, with `onFailure: block` | `web-fetch` is a page-fetching agent. It tells a subagent's call from the main conversation's by the `agent_id` field in the hook's input, which the docs give for "the subagent or in-process teammate the hook fires in" ([hooks reference](https://code.claude.com/docs/en/hooks), Common input fields, read 2026-12-10), so an agent-team teammate is held to the same rule (not tried here); a version whose subagent input lacked it would pass everything, and `tools/check-permissions.sh` probes for that from inside a real subagent. A missing `run_in_background` is denied, so the hook does not depend on the default. Exercised live on 2.1.332 and 2.1.339. Not in `starter/`: there only the manager spawns ([incidents](docs/incidents.md)) |
-| Repo layout, index, links, captures, sudo source, idle worktrees | the repo check script | only when run |
+| Repo layout, index, links, captures, sudo source, idle worktrees, nested git configs | the repo check script | only when run |
 | No addresses, network names, private terms or credentials in a public push | publish-gates' `public-scan.sh`, then gitleaks | on every pull request here (public patterns only) and when run; does not replace reading the diff |
 | The agent cannot read or write your keys, your shell files or your sudo | a Unix account of its own, homes `0750` | It keeps its own credentials. Reaching its terminals from your account is one sudoers line or an SSH rule, your choice ([the agent as its own user](docs/agent-account.md)) |
 | What the agent may run as root | the sudo allowlist in `/etc/sudoers.d` | For accidents, not a hostile agent: `apt-get install` by package name is one step from root by construction, the deploy targets' allowlists reach it in one step by design, and a regular expression that looks tight can let a verb through (four did here; the probes are in the file's header) |
@@ -269,11 +274,13 @@ read 2026-10-17.
 **Why the agent-file rule exists when Claude Code already protects
 `.claude/`.** Without it, that built-in protection prompts in manual and
 acceptEdits (with an option to allow the whole folder for the session),
-leaves the write to the classifier in auto mode, allows it in plan mode in
-an interactive terminal session with bypass permissions available, denies
-it in dontAsk and allows it in bypassPermissions
+leaves the write to the classifier in auto mode, can allow it in plan
+mode in an interactive terminal session with bypass permissions available
+(otherwise plan mode sends it to the classifier when auto mode is
+available, and prompts when it is not), denies it in dontAsk and allows it
+in bypassPermissions
 ([permission modes](https://code.claude.com/docs/en/permission-modes),
-Protected paths, read 2026-10-17). Measured here on 2.1.289, headless with
+Protected paths, read 2026-12-17). Measured here on 2.1.289, headless with
 no rules, it refused agent files both at the root and inside a git
 worktree under `.claude/worktrees/`. The ask rule prompts in every mode,
 so auto and bypass sessions ask too; in a `-p` run with nobody to answer,
@@ -367,13 +374,15 @@ its own, holding only the files it must load, laid over read-only by
 something outside the model
 ([incidents](docs/incidents.md), 2026-11-22).
 
-Cloud sessions pre-approve file edits in every mode, and the Protected
-paths section names no cloud exception (permission modes, read
-2026-10-17). Whether a cloud session still prompts on `.claude/` is not
+Cloud sessions offer Accept edits, Plan and Auto, never bypass; in Accept
+edits, most file edits run without asking. The Protected paths section
+names no cloud exception (permission modes, Switch permission modes and
+Protected paths, read 2026-12-17). Whether a cloud session still prompts on `.claude/` is not
 yet measured, so keep the ask rule. In an Anthropic-hosted environment, a
 cloud session with several repositories reads no permission rules from
-any of them, so neither the ask rule nor deny rules apply there
-(settings, Settings in cloud sessions, read 2026-10-17).
+any of them, and a cloud thread in a project reads none from its
+repositories however many it has, so neither the ask rule nor deny rules
+apply there (settings, Settings in cloud sessions, read 2026-12-17).
 
 Everything else (review before brief, verify by exercising, stop before
 credentials or the ways into a machine, approval for every public push)
@@ -401,6 +410,8 @@ user split moved them onto this table.
   file, that each push-gate Bash ask rule your settings carry refuses
   a harmless probe, and, when your settings carry the spawn guard, that
   it refuses a subagent's spawn from inside a real subagent
+- `tools/test-check-permissions.sh`: an offline test of
+  `check-permissions.sh` against a stub `claude`, no model runs
 - `tools/claude-hooks/agent-spawn-guard.py`, `tools/test-agent-spawn-guard.sh`:
   the PreToolUse hook that limits which agents a subagent may spawn, and
   in the foreground only, and its offline test

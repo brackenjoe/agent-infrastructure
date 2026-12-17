@@ -47,6 +47,15 @@ loginctl enable-linger claude           # its user units start at boot
 - Groups: only the ones the work needs (here, serial ports and USB
   devices). Not `sudo`, `adm` or `lxd`. On 24.04, adduser adds nothing
   else by default; check with `id claude`.
+- `git config --global safe.bareRepository explicit`, as the agent. Git
+  then uses a bare repository only when named with `--git-dir` or
+  `GIT_DIR` (from git 2.45, also one it finds inside a `.git` directory:
+  the 2.45.0 release notes), so a bare layout written somewhere in a working tree does not
+  get its config run when a session starts git inside it
+  ([git-config](https://git-scm.com/docs/git-config#Documentation/git-config.txt-safebareRepository),
+  read 2026-12-17; [incidents](incidents.md), 2026-12-11). On git 2.43.0,
+  `git status` inside such a layout fails with "cannot use bare
+  repository".
 - The home is `0750` (`HOME_MODE` in `/etc/login.defs`), so the operator's
   account cannot read the agent's files and the agent cannot read the
   operator's. Both directions matter: see `git worktree repair` below.
