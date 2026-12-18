@@ -79,7 +79,7 @@ what.
 
 ## The agents
 
-Fifteen, fourteen of them listed here. Three are general, and `starter/` carries trimmed copies of all
+Fourteen, all listed here. Three are general, and `starter/` carries trimmed copies of all
 three; the rest are this setup's domains, listed so you can see the grain
 at which a domain gets an agent.
 
@@ -104,19 +104,24 @@ Two were created after an independent review found their areas without
 an owner; one of them, `remote-usb`, was retired on 2026-11-01, when the
 owner judged that its app worked as wanted and the area no longer
 recurred enough to carry a file; its lessons moved into the part's README. An agent goes when
-its area stops recurring, as one does when it starts. `lab-partner` and an unlisted agent for work in a private fork came
+its area stops recurring, as one does when it starts, or when it turns out to cover a project and not a kind of task. `lab-partner` and an agent for work in a private fork came
 late: the review of 2026-12-08 found the manager working both areas with
 no agent (one for at least five weeks, the other through a five-day burst), and
 writing code itself, about 1,900 lines in one session (an estimate, an
 upper bound from the commands' text). The rule already said to propose an
-agent when an area recurs; a search of the sessions found no proposal. Each domain agent file is short: where it points
+agent when an area recurs; a search of the sessions found no proposal. The fork's agent lasted ten days: it was retired on 2026-12-18, after a
+second, shorter run of the setup review, on the owner's word, found it had run eleven times, each time for prose, while every
+build went from the manager to the builder without it. The owner's
+judgement was that it was an agent for a project, not for a kind of
+task, and its rules moved into that project's README. Each domain agent file is short: where it points
 at the record for its area, what the builder may not have, and nothing a
 README already says.
 
 The whole setup is to be reviewed every 90 days, or on the owner's word,
 from a written runbook, which the review of 2026-11-01, done by hand,
-shaped. Its first run was on 2026-12-08, early, on the owner's word; the
-next is due 2027-03-08. It read 1,152 subagent runs and 191 session
+shaped. Its first run was on 2026-12-08, early, on the owner's word; a
+shorter second run followed on 2026-12-18, also on his word; the
+next full run is due 2027-03-08. It read 1,152 subagent runs and 191 session
 transcripts and put 13 items to the owner. Its rule ledger, which names
 what enforces each rule, had listed one as enforced by a check that did
 not check it ([incidents](incidents.md)). A script gathers the
