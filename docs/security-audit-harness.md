@@ -1,7 +1,7 @@
 # The security-audit harness
 
-The `security-audit-*` scripts and their two tests in
-[`tools/`](../tools/) are the harness the
+The `security-audit-*` scripts, the hook `audit-agent-guard.py` and their
+three tests in [`tools/`](../tools/) are the harness the
 [reference build](reference-build.md#under-evaluation) uses to run
 [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
 (MIT) with its target's code under an OS-enforced sandbox. They are copied
@@ -20,10 +20,12 @@ Python 3.12.
 | `security-audit-sandbox.sh` | Runs one command under bubblewrap inside a `systemd-run --user --scope`: no network but an isolated `lo`, a cleared environment, the target, an optional venv and the agent's scratch directory read-only, the host's `/usr` and a short list of `/etc` files read-only, one size-capped tmpfs as the only writable place, not kept. The scope caps memory (no swap), CPU, tasks and wall clock; `prlimit` caps file size; stdout and stderr are each capped. `selfcheck` runs each of 24 controls: the containment ones with an attempt that must be refused, the rest (start, exit status, loopback, environment with a canary that must be absent) with a run that must succeed, and an unrunnable command must exit 125. |
 | `security-audit-promote.py` | Copies a file from an agent's scratch to its kept `artifacts/`: retained directory descriptors, no-follow walks, `fstat` before and after, exclusive creation; refuses symlinks, hard links, FIFOs, sockets, devices, changing or oversized files. Standard library only. `selfcheck` plants each refused kind it can make without root and checks the device case against `/dev/null`. It is the promotion step the briefs name; nothing stops an agent with a shell copying into `artifacts/` another way. |
 | `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. |
-| `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), git, jq and node. |
+| `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), the guard, git, jq, node and python3. |
 | `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. |
 | `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. |
 | `test-security-audit-finish.sh` | Offline test of the finish script, mostly its `consolidate` step, in a temp directory. Needs python3 only. |
+| [`claude-hooks/audit-agent-guard.py`](../tools/claude-hooks/audit-agent-guard.py) | Holds audit agents to their brief: read-only commands, reads in an audit run's target and output, writes under an agent's `scratch/`, the target's code only through the sandbox. A Claude Code PreToolUse hook ([wiring](#the-guard)). With `--scan OUT` it judges a finished run's transcripts by the same rules, and there also holds each agent to its own run and its own scratch; `security-audit-run.sh check` calls that and fails without it. Python 3 standard library only. |
+| `test-audit-agent-guard.sh` | Offline test of the guard: the hook's decisions and the transcript scan. |
 
 ## Threat model
 
@@ -71,8 +73,8 @@ What it does not cover:
   name (seen in `strace`), so a descriptor alone does not pin the
   directory.
 - **The agent that drives the audit.** An agent with a shell as your user
-  can run anything outside the sandbox. Keep it to the tools its briefs
-  name, and review what it lands. While a run is live the skill is
+  can run anything outside the sandbox. [The guard](#the-guard) refuses
+  its ordinary mistakes and does not contain it. Review what it lands. While a run is live the skill is
   installed for the whole account, so every other session of that user
   sees it too.
 
@@ -154,6 +156,50 @@ A memory kill of a child process while the command itself still exits
 returns the command's status with the memory note. Hitting the file-size
 limit gives 153 (death by `SIGXFSZ`), or the command's own `EFBIG` error if
 it ignores that signal, with no note.
+
+## The guard
+
+`audit-agent-guard.py` acts only on a subagent whose type is `auditor`.
+The guide ships no such agent file: make one, `.claude/agents/auditor.md`,
+with `name: auditor`, a `description` and `tools: Read, Bash` in its
+frontmatter (without a `description` Claude Code skips the file), and spawn
+every audit role as it. A role spawned as another type is not guarded, and
+the scan then fails the run on what it did outside the rules. Wire the hook
+in `.claude/settings.json`:
+
+    {
+      "hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash|Read",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "python3 -I \"${CLAUDE_PROJECT_DIR}/tools/claude-hooks/audit-agent-guard.py\"",
+                "onFailure": "block"
+              }
+            ]
+          }
+        ]
+      }
+    }
+
+`onFailure` needs Claude Code 2.1.295 or later
+([hooks reference](https://code.claude.com/docs/en/hooks), read
+2026-12-23). With `block`, a missing or broken script stops every Bash and
+Read call in the project, not only an auditor's, so commit the script and
+the setting together. Then try it: have a real `auditor` run
+`python3 -c 'print(1)'` and see it refused.
+
+It allows reads only under `~/.cache/security-audit/<run>/`, the layout
+`security-audit-run.sh setup` makes: the target, and the run's `out/`. A
+target kept anywhere else is refused, for the sandbox call too. Agents call
+the sandbox by its absolute path, or as `tools/security-audit-sandbox.sh`
+from the root of the checkout that holds the hook.
+
+It reads the text of a command and catches a model's mistakes. It does not
+stop an agent that means to get round it, and its header lists the known
+gaps.
 
 ## What repeated runs taught
 

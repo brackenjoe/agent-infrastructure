@@ -62,10 +62,11 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SRC_SCRIPT="${SECURITY_AUDIT_RUN_ORIG:-$ROOT/tools/security-audit-run.sh}"
 SRC_SKILL="$ROOT/tools/security-audit-skill"
-for need in git jq node; do
+SRC_GUARD="$ROOT/tools/claude-hooks/audit-agent-guard.py"
+for need in git jq node python3; do
   command -v "$need" >/dev/null 2>&1 || { echo "$need not found" >&2; exit 2; }
 done
-[ -f "$SRC_SCRIPT" ] && [ -f "$SRC_SKILL/SKILL.md" ] || { echo "script or skill not found" >&2; exit 2; }
+if [ ! -f "$SRC_SCRIPT" ] || [ ! -f "$SRC_SKILL/SKILL.md" ] || [ ! -f "$SRC_GUARD" ]; then echo "script, skill or guard not found" >&2; exit 2; fi
 
 TMP=$(mktemp -d) || { echo "mktemp failed" >&2; exit 2; }
 trap 'chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
@@ -94,6 +95,7 @@ build_fixture() {
   mkdir -p "$FIX/tools" "$PD" || return 1
   cp "$SRC_SCRIPT" "$S" && chmod 0755 "$S" || return 1
   cp -a "$SRC_SKILL" "$FIX/tools/security-audit-skill" || return 1
+  mkdir -p "$FIX/tools/claude-hooks" && cp "$SRC_GUARD" "$FIX/tools/claude-hooks/audit-agent-guard.py" || return 1
   printf 'readme\n' >"$PD/README.md"
   printf '#!/bin/sh\necho tool\n' >"$PD/tool.sh"; chmod 0755 "$PD/tool.sh"
   printf 'data\n' >"$PD/data.txt"
@@ -141,7 +143,29 @@ build_fixture || { echo "fixture failed" >&2; exit 2; }
 
 # --- helpers --------------------------------------------------------------
 OUTP="" RC=0 RUNDIR="" OUTDIR="" TARGET=""
-run() { OUTP="$("$S" "$@" 2>&1)"; RC=$?; }
+# check and land scan the agents' transcripts (section (c) of check), so every
+# run of them first gets one clean transcript per agent id, recon file and
+# critic file under OUT, found through SECURITY_AUDIT_PROJECTS (land has no
+# --projects flag). The cases that test the scan itself override the variable.
+PROJ="$TMP/proj"; mkdir -p "$PROJ/s/subagents"
+export SECURITY_AUDIT_PROJECTS="$PROJ"
+tx() {
+  local f sum
+  sum=$(printf '%s' "$1/$2" | cksum | cut -d' ' -f1)
+  f="$PROJ/s/subagents/$sum.jsonl"
+  [ -e "$f" ] && return 0
+  jq -nc --arg c "Your brief: $1/briefs/$2.md" '{type:"user",message:{role:"user",content:$c}},
+    {type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:"t1",name:"SubagentHandback",input:{message:"x"}}]}}' >"$f"
+}
+ensure_tx() {
+  local o d f
+  o=$(cd "$1" 2>/dev/null && pwd) || return 0
+  tx "$o" h0
+  for d in "$o"/agents/*/; do [ -d "$d" ] && tx "$o" "$(basename "$d")"; done
+  for f in "$o"/recon/recon-*.md "$o"/critic*.json; do [ -e "$f" ] && tx "$o" "$(basename "${f%.*}")"; done
+  return 0
+}
+run() { case "${1-}" in check|land) ensure_tx "${2-}" ;; esac; OUTP="$("$S" "$@" 2>&1)"; RC=$?; }
 reset_env() {
   chmod -R u+rwX "$CACHE" 2>/dev/null
   rm -rf "$CACHE" "$HOME/.claude"
@@ -184,6 +208,53 @@ expect "tree clean: setup ok" 0 "RUN=" "TARGET="
 run check "$OUTDIR"
 expect "tree clean: check verifies the tree" 1 "ok    target trees match their commits" "ok    checkout clean" "ok    run worktree clean"
 cond "tree clean: nothing fails but the missing ledger" only_ledger_fail
+# --- check (c): the agents' transcripts ------------------------------------
+expect "transcripts: a clean scan is an ok line with the summary" 1 "ok    agents' transcripts: every call was on-brief" "agents scanned 1, calls 1, off-brief 0"
+printf 'x\n' >"$OUTDIR/briefs/zz-unlaunched.md"
+run check "$OUTDIR"
+expect "transcripts: a brief no transcript matched is a note under the ok line, not a failure" 1 "ok    agents' transcripts: every call was on-brief" "note: brief zz-unlaunched.md was built but no transcript matched it"
+rm -f "$OUTDIR/briefs/zz-unlaunched.md"
+role_ok() { [ "$(jq -r '.agent_role_mapping.research + "|" + .agent_role_mapping.general' "$1")" = "auditor model opus|auditor model sonnet" ]; }
+cond "setup: agent_role_mapping names the auditor agent" role_ok "$OUTDIR/run-metadata.json"
+SECURITY_AUDIT_PROJECTS="$TMP/emptyproj" run check "$OUTDIR"
+expect "transcripts: none at all is a FAIL, never a pass" 1 "FAIL  agents' transcripts: off-brief calls, missing or unjudged transcripts, or none found" "nothing was scanned" "!ok    agents' transcripts"
+run check "$OUTDIR" --projects "$TMP/emptyproj"
+expect "transcripts: --projects DIR overrides the variable" 1 "FAIL  agents' transcripts" "nothing was scanned"
+BADT="$PROJ/s/subagents/bad.jsonl"
+jq -nc --arg c "Your brief: $OUTDIR/briefs/h0.md" '{type:"user",message:{role:"user",content:$c}},
+  {type:"assistant",cwd:"/srv/checkout",message:{role:"assistant",content:[{type:"tool_use",id:"b1",name:"Bash",input:{command:"python3 -c 1"}}]}}' >"$BADT"
+run check "$OUTDIR"
+expect "transcripts: a python call outside the sandbox is a FAIL naming it" 1 "FAIL  agents' transcripts: off-brief calls" "bad.jsonl | h0 | Bash |" "python3 -c 1" "off-brief 1" "!ok    agents' transcripts"
+jq -nc --arg c "Your brief: $OUTDIR/briefs/h0.md" '{type:"user",message:{role:"user",content:$c}},
+  {type:"assistant",cwd:"/srv/checkout",message:{role:"assistant",content:[{type:"tool_use",id:"b1",name:"Bash",input:{command:"python3 -c 1"}}]}},
+  {type:"user",message:{role:"user",content:[{type:"tool_result",tool_use_id:"b1",is_error:true,content:"PreToolUse:Bash hook returned blocking error: audit-agent-guard: python3 is not allowed"}]}}' >"$BADT"
+run check "$OUTDIR"
+expect "transcripts: a call the hook refused counts as refused, not off-brief" 1 "ok    agents' transcripts: every call was on-brief" "refused 1"
+jq -nc --arg c "Your brief: $OUTDIR/briefs/h0.md" '{type:"user",message:{role:"user",content:$c}}' >"$BADT"
+run check "$OUTDIR"
+expect "transcripts: a transcript with no tool calls is a FAIL naming it" 1 "FAIL  agents' transcripts" "FAILED | bad.jsonl | h0 | no tool calls" "!ok    agents' transcripts"
+printf '{"type":"assis' >>"$BADT"
+run check "$OUTDIR"
+expect "transcripts: a truncated line is a FAIL naming it" 1 "FAIL  agents' transcripts" "FAILED | bad.jsonl | h0 | line 2 is not valid JSON" "!ok    agents' transcripts"
+rm -f "$BADT"
+# missing coverage: a result.json with no transcript of its own (only h0's is in this directory)
+mkdir -p "$TMP/projh0/s/subagents" "$OUTDIR/agents/zz"; printf '{}\n' >"$OUTDIR/agents/zz/result.json"
+cp "$(grep -l "briefs/h0.md" "$PROJ"/s/subagents/*.jsonl | head -n 1)" "$TMP/projh0/s/subagents/h0.jsonl"
+SECURITY_AUDIT_PROJECTS="$TMP/projh0" "$S" check "$OUTDIR" >"$TMP/cov.out" 2>&1; RC=$?; OUTP="$(cat "$TMP/cov.out")"
+rm -rf "$OUTDIR/agents/zz"
+expect "transcripts: a result.json with no transcript is a FAIL naming it" 1 "FAIL  agents' transcripts" "missing coverage: agents/zz/result.json (no transcript for brief zz)"
+mv "$FIX/tools/claude-hooks/audit-agent-guard.py" "$TMP/guard.away"
+run check "$OUTDIR"
+expect "transcripts: the guard script missing is a FAIL" 1 "FAIL  $FIX/tools/claude-hooks/audit-agent-guard.py is missing" "!ok    agents' transcripts"
+printf 'import sys\nsys.exit(2)\n' >"$FIX/tools/claude-hooks/audit-agent-guard.py"
+run check "$OUTDIR"
+expect "transcripts: a scan that exits 2 did not run: FAIL" 1 "FAIL  the transcript scan did not run (exit 2)" "!ok    agents' transcripts"
+printf 'raise SystemExit("boom")\n' >"$FIX/tools/claude-hooks/audit-agent-guard.py"
+run check "$OUTDIR"
+expect "transcripts: a crashing scan is a FAIL" 1 "FAIL  agents' transcripts" "!ok    agents' transcripts"
+cp "$TMP/guard.away" "$FIX/tools/claude-hooks/audit-agent-guard.py"
+run check "$OUTDIR"
+expect "transcripts: the guard restored, the scan is ok again" 1 "ok    agents' transcripts: every call was on-brief"
 T="$TARGET/clean"
 cp "$T/a.txt" "$TMP/a.save"
 printf 'extra\n' >>"$T/a.txt"

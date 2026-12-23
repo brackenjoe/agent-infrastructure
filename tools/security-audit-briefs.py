@@ -276,14 +276,21 @@ def render_rules(meta, scratch=None, harness=False):
     if meta["sandbox_available"]:
         sandbox = (f"- A sandbox is available: {meta.get('sandbox_note') or 'see run-metadata'}; "
                    "run target code only inside it, as the method says. Bash is otherwise for "
-                   "ls, find, grep, rg, cat, head, tail, sed -n, wc, diff."
+                   "ls, find, grep, rg, cat, head, tail, sed -n, awk, jq, sort, uniq, cut, wc, diff "
+                   "and similar read-only tools; writes only under your scratch/. Read JSON with jq. "
+                   "A hook refuses anything else, and the parent scans the transcript. "
+                   "Call the sandbox directly each time: a wrapper script (`bash run.sh`, "
+                   "`./run.sh`) is refused."
                    + sandbox_command_text(meta, scratch)
                    + ("\n\n" + harness_text(meta) if harness else ""))
     else:
         sandbox = (
             "- No target execution on this run: `sandbox_available` is false. No python, node, "
             "pip, make, uvicorn, selftests or harnesses; Bash is for ls, find, grep, rg, cat, "
-            "head, tail, sed -n, wc, diff. Every check is `method: \"source\"`, `artifact: null`, "
+            "head, tail, sed -n, awk, jq, sort, uniq, cut, wc, diff and similar read-only tools; "
+            "writes only under your scratch/. Read JSON with jq. A hook refuses anything else, "
+            "and the parent scans the transcript. "
+            "Every check is `method: \"source\"`, `artifact: null`, "
             "and no candidate may be proposed `confirmed`; a source-complete defect is "
             f"`needs_validation` with the blocker \"{NO_SANDBOX_BLOCKER}\" and a "
             "`validation_plan.local` naming the exact selftest.")

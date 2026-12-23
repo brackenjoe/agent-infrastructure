@@ -12,7 +12,7 @@
 #                                     [--file SRC[:DST]]... [--tree DIR[@REV][:DST]]...
 #                                     [--venv DIR] [--selftest-cmd CMD]...
 #   tools/security-audit-run.sh validate OUT
-#   tools/security-audit-run.sh check OUT [--values REGEX]
+#   tools/security-audit-run.sh check OUT [--values REGEX] [--projects DIR]
 #   tools/security-audit-run.sh land OUT DEST [--values REGEX]
 #   tools/security-audit-run.sh teardown RUN-ID [--keep-out]
 #
@@ -103,8 +103,27 @@
 #           under briefs/ and agents/*/scratch/. A find that fails or a
 #           directory under OUT that cannot be listed makes the type scan
 #           and every grep scan a FAIL. A hit prints file:line,
-#           never the line. (c) validate. A relative OUT is relative to the
-#           working directory.
+#           never the line. (c) the agents' transcripts: `python3 -I
+#           tools/claude-hooks/audit-agent-guard.py --scan OUT` reads the
+#           subagent transcripts under ~/.claude/projects (--projects DIR, or
+#           SECURITY_AUDIT_PROJECTS, replaces that; land has no flag, so the
+#           variable is how a test points it elsewhere) and FAILs on any call
+#           outside the audit rules that was not refused (python or git
+#           outside the sandbox, a write outside scratch/, a path outside the
+#           target or in another run or another agent's scratch/, any tool
+#           but Bash, Read, SubagentHandback and the advisor server tool),
+#           on any OUT/agents/*/result.json, recon/recon-*.md or critic*.json
+#           with no transcript, on a matched transcript that holds no tool
+#           call, a line that is not JSON (a truncated one), a record or block
+#           it cannot read or a result with no call, on an unmatched one that
+#           names this run or its briefs or cannot be read, on no transcript
+#           at all, and when the scan itself does not run (missing script, exit
+#           other than 0 or 1). A brief in OUT/briefs/ that no transcript
+#           matched, with no result, is only a note, printed under the ok
+#           line. It prints each off-brief call: transcript, brief, tool,
+#           reason, the first 160 characters of the command, and each failure
+#           as FAILED | transcript | brief | reason. (d) validate. A relative
+#           OUT is relative to the working directory.
 # land      first checks every source: the fixed files, recon/*.md,
 #           critic-wave-*.json, agents/<id>/result.json and every file in
 #           agents/<id>/artifacts/ must be regular files and not symlinks;
@@ -567,6 +586,7 @@ cmd_setup() {
     def lines: split("\n") | map(select(length > 0));
     {
       run_id: $run_id,
+      started_epoch: (now | floor),
       repo: $repo,
       part: $part,
       target: $target,
@@ -601,7 +621,7 @@ cmd_setup() {
     + (if ($tfiles | length) > 0 then {target_files: $tfiles} else {} end)
     + (if ($ttrees | length) > 0 then {checkout_ref: $ref, target_trees: $ttrees} else {} end)
     + (if ($selftests | length) > 0 then {selftest_commands: $selftests} else {} end) + {
-      agent_role_mapping: {research: "Explore", general: "general-purpose model sonnet"},
+      agent_role_mapping: {research: "auditor model opus", general: "auditor model sonnet"},
       selected_companion_files: [],
       prior_runs: ($prior | lines),
       shared_file_owners: {
@@ -713,10 +733,11 @@ mode_bits() {
 }
 
 cmd_check() {
-  local out="" values="" values_set=false
+  local out="" values="" values_set=false projects="${SECURITY_AUDIT_PROJECTS:-}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --values) [ $# -ge 2 ] || usage; values="$2"; values_set=true; shift 2 ;;
+      --projects) [ $# -ge 2 ] || usage; projects="$2"; shift 2 ;;
       -*) usage ;;
       *) [ -z "$out" ] || usage; out="$1"; shift ;;
     esac
@@ -924,7 +945,28 @@ cmd_check() {
     fi
   fi
 
-  # (c) the validators.
+  # (c) what the agents ran: the guard's scan of their transcripts. The scan
+  # must run and exit 0 or 1; anything else (script missing, python missing, a
+  # crash) is a FAIL, never a pass.
+  local guard="$ROOT/tools/claude-hooks/audit-agent-guard.py" gout="" grc=0
+  local -a gargs=(--scan "$out")
+  [ -n "$projects" ] && gargs+=(--projects "$projects")
+  if [ ! -f "$guard" ]; then
+    FAIL "$guard is missing: the agents' transcripts were not scanned"
+  elif ! command -v python3 >/dev/null 2>&1; then
+    FAIL "python3 not found: the agents' transcripts were not scanned"
+  else
+    gout="$(python3 -I "$guard" "${gargs[@]}" 2>&1)"; grc=$?
+    case "$grc" in
+      0) OK "agents' transcripts: every call was on-brief ($(printf '%s\n' "$gout" | tail -n 1))"
+         printf '%s\n' "$gout" | grep '^note:' | cut -c1-420 | sed 's/^/      /' ;;
+      1) FAIL "agents' transcripts: off-brief calls, missing or unjudged transcripts, or none found:"
+         printf '%s\n' "$gout" | cut -c1-420 | sed 's/^/      /' ;;
+      *) FAIL "the transcript scan did not run (exit $grc): $(printf '%s' "$gout" | head -n 3 | tr '\n' ' ' | cut -c1-300)" ;;
+    esac
+  fi
+
+  # (d) the validators.
   echo "validators:"
   cmd_validate "$out" || fail=1
   return "$fail"

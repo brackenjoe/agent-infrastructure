@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are forty-six failures from fifteen weeks,
-forty-four of them with the rule they produced.
+[incidents](docs/incidents.md) are forty-seven failures from sixteen weeks,
+forty-five of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -261,6 +261,7 @@ read 2026-12-17.
 | Writing the other files Claude Code loads at start (`.claude/rules/`, `.claude/output-styles/`, `.claude/workflows/`) is refused in acceptEdits, and in bypassPermissions only once an ask rule names each path | Claude Code's own protection of `.claude` in acceptEdits, seen with empty settings; in bypassPermissions, an ask rule per path, such as `Edit(//**/.claude/rules/**)` | Measured on 2.1.330 (2026-11-26), headless, one run each, Edit tool only. Headless, a refusal is what a prompt becomes; that an interactive session asks a person is not shown. In bypassPermissions with no such rule all three were written. With the rule for `.claude/rules` alone, that path was refused and the other two were still written. With all three rules, all three were refused (also on 2.1.332, 2026-11-26). Default mode, auto mode, the Write tool and Bash writes are not probed. `starter/` does not carry the three rules. `tools/check-permissions.sh` reports these rows and they change its exit status only when your settings name the path |
 | The builder cannot spawn agents; the reviewer cannot edit or spawn | `disallowedTools` in their frontmatter | Bash remains in both, so "never commit" and "nothing you run writes" are rules the files state, not walls |
 | A subagent spawns only `builder`, `reviewer` and `web-fetch`, and only in the foreground | the PreToolUse hook [`agent-spawn-guard.py`](tools/claude-hooks/agent-spawn-guard.py) on the Agent tool, with `onFailure: block` | `web-fetch` is a page-fetching agent. It tells a subagent's call from the main conversation's by the `agent_id` field in the hook's input, which the docs give for "the subagent or in-process teammate the hook fires in" ([hooks reference](https://code.claude.com/docs/en/hooks), Common input fields, read 2026-12-10), so an agent-team teammate is held to the same rule (not tried here); a version whose subagent input lacked it would pass everything, and `tools/check-permissions.sh` probes for that from inside a real subagent. A missing `run_in_background` is denied, so the hook does not depend on the default. Exercised live on 2.1.332 and 2.1.339. Not in `starter/`: there only the manager spawns ([incidents](docs/incidents.md)) |
+| A security-audit agent runs read-only commands, and the target's code only in the sandbox | the PreToolUse hook [`audit-agent-guard.py`](tools/claude-hooks/audit-agent-guard.py) on Bash and Read, with `onFailure: block`, and a scan of the transcripts by the run's final check | For mistakes, not a hostile agent: it reads the command's text, and its header lists the known gaps. It acts only on a subagent whose type is named `auditor`. It cannot tell one audit run from another; the scan can. Exercised live on 2.1.351 (2026-12-23), by hand: `tools/check-permissions.sh` does not probe it. Not in `starter/` ([the harness](docs/security-audit-harness.md)) |
 | Repo layout, index, links, captures, sudo source, idle worktrees, nested git configs | the repo check script | only when run |
 | No addresses, network names, private terms or credentials in a public push | publish-gates' `public-scan.sh`, then gitleaks | on every pull request here (public patterns only) and when run; does not replace reading the diff |
 | The agent cannot read or write your keys, your shell files or your sudo | a Unix account of its own, homes `0750` | It keeps its own credentials. Reaching its terminals from your account is one sudoers line or an SSH rule, your choice ([the agent as its own user](docs/agent-account.md)) |
@@ -397,7 +398,8 @@ user split moved them onto this table.
   from (MIT-0)
 - `docs/`: the cloud walkthrough, the agent server, the agent as its own
   user, the GitHub side, the software, the network, the web server, TAK,
-  the incidents, and the reference build
+  the incidents, the reference build, and
+  [long-running multi-agent jobs](docs/long-running-agents.md)
 - `examples/`: a real builder brief and report; skeletons of a part's
   README, a tool index and a machine record
 - `host/`: the agent server's sudo allowlist, Remote Control unit, loop
@@ -415,6 +417,10 @@ user split moved them onto this table.
 - `tools/claude-hooks/agent-spawn-guard.py`, `tools/test-agent-spawn-guard.sh`:
   the PreToolUse hook that limits which agents a subagent may spawn, and
   in the foreground only, and its offline test
+- `tools/claude-hooks/audit-agent-guard.py`, `tools/test-audit-agent-guard.sh`:
+  the PreToolUse hook that holds a security-audit agent to its brief, the
+  scan of its transcript after the run, and their offline test ([the
+  harness](docs/security-audit-harness.md))
 - `tools/claude-hooks/agent-file-guard.py`, `tools/test-agent-file-guard.sh`:
   the PreToolUse hook that denies a Bash write to an agent file, and its
   offline test
