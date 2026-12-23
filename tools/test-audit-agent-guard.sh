@@ -656,6 +656,65 @@ SC "scan: with no start time recorded every transcript counts, an old one too" 1
 cp "$TMP/meta.keep" "$OUT/run-metadata.json"
 SC "scan: the same agent from before the run started is ignored" 0 "!FAILED"
 rm -f "$TS/other.jsonl"
+# ---- scan: a Remote Control session keeps each subagent transcript twice; a call counts once
+RC="$PROJ/sess/remote-control/sess/subagents"
+# rccopy NAME...: copy each transcript into the remote-control directory, the bytes slightly different
+rccopy() { local n; mkdir -p "$RC"; for n in "$@"; do sed 's#/srv/checkout#/srv/checkout2#' "$TS/$n.jsonl" >"$RC/$n.jsonl"; done; }
+BADC="Bash|{\"command\":\"python3 -c 'print(1)'\"}|ok"
+REFC="Bash|{\"command\":\"python3 -c 'print(1)'\"}|err:PreToolUse:Bash hook returned blocking error: audit-agent-guard: python3 is not allowed"
+fresh; rccopy a1 a2 a3 a4
+SC "scan: every transcript duplicated reads as without the copies" 0 "agents scanned 4, calls 9, off-brief 0, refused 0, missing coverage 0, transcript failures 0, notes 0"
+rm -rf "$PROJ/sess/remote-control"
+fresh; transcript a2 h2 "$GOOD1" "$BADC" "$HAND"; rccopy a1 a2 a3 a4
+SC "scan: a duplicated off-brief call is counted once" 1 "agents scanned 4, calls 10, off-brief 1, refused 0"
+if [ "$(grep -c "^a2.jsonl | h2 | Bash" "$TMP/scan.out")" = 1 ]; then ok "scan: a duplicated off-brief call is printed once"; else bad "scan: printed once" "$(cat "$TMP/scan.out")"; fi
+rm -rf "$PROJ/sess/remote-control"
+fresh; transcript a2 h2 "$GOOD1" "$REFC" "$HAND"; rccopy a1 a2 a3 a4
+transcript a2 h2 "$GOOD1" "$BADC" "$HAND"; sed 's#/srv/checkout#/srv/checkout2#' "$TS/a2.jsonl" >"$RC/a2.jsonl"
+transcript a2 h2 "$GOOD1" "$REFC" "$HAND"
+SC "scan: refused in the main file, executed in the copy is off-brief" 1 "off-brief 1, refused 0"
+transcript a2 h2 "$GOOD1" "$BADC" "$HAND"
+sed 's#/srv/checkout#/srv/checkout2#' "$TS/a2.jsonl" >"$TMP/a2.exec"
+transcript a2 h2 "$GOOD1" "$REFC" "$HAND"; sed 's#/srv/checkout#/srv/checkout2#' "$TS/a2.jsonl" >"$RC/a2.jsonl"; cp "$TMP/a2.exec" "$TS/a2.jsonl"
+SC "scan: executed in the main file, refused in the copy is off-brief" 1 "off-brief 1, refused 0"
+rm -rf "$PROJ/sess/remote-control"
+fresh; transcript a2 h2 "$GOOD1" "$REFC" "$HAND"; rccopy a1 a2 a3 a4
+SC "scan: refused in both copies is one refused call" 0 "off-brief 0, refused 1"
+rm -rf "$PROJ/sess/remote-control"
+fresh; rccopy a1 a2 a3 a4; transcript a2 h2 "$GOOD1" "$BADC" "$HAND"; sed 's#/srv/checkout#/srv/checkout2#' "$TS/a2.jsonl" >"$RC/a2.jsonl"
+transcript a2 h2 "$GOOD1" "$HAND"
+SC "scan: an off-brief call only the copy holds is caught" 1 "off-brief 1" "| python3 -c 'print(1)'"
+rm -rf "$PROJ/sess/remote-control"
+# two identical calls in one file are two calls
+fresh; python3 -I - "$TS/a2.jsonl" <<'PY'
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1])]
+call = ev[1]
+other = json.loads(json.dumps(call)); other["message"]["content"][0]["id"] = "t9"
+ev[2:2] = [other]
+open(sys.argv[1], "w").write("".join(json.dumps(e) + "\n" for e in ev))
+PY
+SC "scan: two identical calls with different ids in one file are two calls" 0 "calls 10,"
+fresh; python3 -I - "$TS/a2.jsonl" <<'PY'
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1])]
+ev[2:2] = [json.loads(json.dumps(ev[1]))]
+open(sys.argv[1], "w").write("".join(json.dumps(e) + "\n" for e in ev))
+PY
+SC "scan: the same call id twice in one file is two calls" 0 "calls 10,"
+rccopy a1 a2 a3 a4
+SC "scan: and the copy of that file adds nothing" 0 "calls 10," "agents scanned 4"
+rm -rf "$PROJ/sess/remote-control"
+# a truncated copy still fails, and says which file it is
+fresh; rccopy a1 a2 a3 a4; printf '%s' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"x","na' >>"$RC/a2.jsonl"
+SC "scan: a truncated copy fails and is marked as the remote-control copy" 1 "FAILED | a2.jsonl | h2 | line 5 is not valid JSON (a truncated transcript?): its calls were not judged (remote-control copy)" "transcript failures 1"
+if [ "$(grep -c "^FAILED" "$TMP/scan.out")" = 1 ]; then ok "scan: the main file of a truncated copy is not reported"; else bad "scan: main file" "$(cat "$TMP/scan.out")"; fi
+rm -rf "$PROJ/sess/remote-control"
+# a different file name with the same brief is another agent
+fresh; transcript a5 h2 "$GOOD1" "$HAND"
+SC "scan: two file names with one brief are two agents" 0 "agents scanned 5, calls 11,"
+rm -f "$TS/a5.jsonl"
+
 if [ "$(id -u)" -eq 0 ]; then
   echo "skip  scan: unreadable transcripts (running as root reads anything)"
 else

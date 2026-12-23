@@ -38,7 +38,7 @@ cd "$WORKDIR" || { echo "FATAL: cannot cd to $WORKDIR" >&2; exit 1; }
 # error and no amount of retrying fixes it. This reads hasTrustDialogAccepted
 # from ~/.claude.json, an internal format Claude Code does not document: if a
 # release changes it, this check reports "not trusted" wrongly. Check by hand.
-if ! python3 - "$WORKDIR" <<'PY'
+if ! python3 -I - "$WORKDIR" <<'PY'
 import json, os, sys
 try:
     d = json.load(open(os.path.expanduser('~/.claude.json')))

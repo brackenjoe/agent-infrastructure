@@ -170,6 +170,12 @@
 # promote path outside ~/.cache/security-audit that ends in tools/<name> is
 # accepted without being compared to the checkout's file: the tool may have
 # moved or changed since the run.
+# A Remote Control session keeps every subagent transcript twice (.../subagents/agent-X.jsonl and
+# .../remote-control/<sess>/subagents/agent-X.jsonl), the bytes slightly different. Every file is
+# still read and judged in full, but an agent is the pair (brief, file name) and a call is keyed by
+# (agent, block type, id, name, input, nth identical in its file): the same key in another copy is
+# the same call, counted once and printed once, off-brief if any copy shows it off-brief and not
+# refused. A transcript failure stays per file; a copy under remote-control/ says so in its reason.
 # A call counts as refused (it did not run) only when its result is an error
 # whose text STARTS, after whitespace and an optional <tool_use_error> tag,
 # with a known refusal form: "PreToolUse:<Tool> hook error" or "... hook
@@ -2506,7 +2512,9 @@ def scan(out, projects):
                 files.append(os.path.join(dp, f))
     files.sort()
     names = set()
-    n_agents = n_calls = n_off = n_ref = n_fail = 0
+    agents = set()      # (brief, basename): a Remote Control session keeps each transcript twice
+    verdicts = {}       # call key -> {"states": [per copy: ok, refused or off], "line": first off line}
+    n_fail = 0
 
     def fail(fpath, brief, why):
         nonlocal n_fail
@@ -2565,13 +2573,16 @@ def scan(out, projects):
                     for pre, nm in re.findall(r"(\S*?)briefs/([A-Za-z0-9._-]+?)\.md", text)):
                 fail(fpath, "-", "its opening names this run or one of its briefs, but no brief path of this OUT was recognised in it")
             continue
-        n_agents += 1
+        agents.add((brief, os.path.basename(fpath)))
         names.add(brief)
+        rc_copy = "/remote-control/" in fpath.replace(os.sep, "/")
+        tag = " (remote-control copy)" if rc_copy else ""
         for n in bad:
-            fail(fpath, brief, "line %d is not valid JSON (a truncated transcript?): its calls were not judged" % n)
+            fail(fpath, brief, "line %d is not valid JSON (a truncated transcript?): its calls were not judged%s" % (n, tag))
         for n, why in odd:
-            fail(fpath, brief, "line %d holds %s: its calls were not judged" % (n, why))
+            fail(fpath, brief, "line %d holds %s: its calls were not judged%s" % (n, why, tag))
         results, call_ids, unknown = {}, set(), []
+        seen = {}
         for n, e in recs:
             c = (e.get("message") or {}).get("content")
             if isinstance(c, list):
@@ -2596,12 +2607,17 @@ def scan(out, projects):
                         unknown.append(t + " in a user record")
                     continue
                 calls += 1
-                n_calls += 1
                 call_ids.add(x.get("id"))
                 name, ti = x.get("name"), x.get("input")
+                cid = x.get("id") if isinstance(x.get("id"), str) else None
+                base = json.dumps([brief, os.path.basename(fpath), t, cid, name, ti], sort_keys=True, default=repr)
+                occ = seen[base] = seen.get(base, -1) + 1
+                v = verdicts.setdefault((base, occ), {"states": [], "line": None})
                 if t == "tool_use" and name == "SubagentHandback":
+                    v["states"].append("ok")
                     continue
                 if t == "server_tool_use" and name in SERVER_TOOLS_OK:
+                    v["states"].append("ok")
                     continue
                 if t == "tool_use" and name in ("Bash", "Read"):
                     try:
@@ -2613,27 +2629,37 @@ def scan(out, projects):
                 else:
                     ok, reason = False, "%s %s is not on-brief (only advisor among server tools)" % (t, name)
                 if ok:
+                    v["states"].append("ok")
                     continue
                 iserr, rtext = results.get(x.get("id"), (False, ""))
                 if is_refusal(iserr, rtext):
-                    n_ref += 1
+                    v["states"].append("refused")
                     continue
-                n_off += 1
+                v["states"].append("off")
+                if v["line"] is not None:
+                    continue
                 what = ""
                 if isinstance(ti, dict):
                     what = ti.get("command") if name == "Bash" else ti.get("file_path")
                     if not isinstance(what, str):
                         what = json.dumps(ti)
                 what = " ".join(what.split())[:160]
-                print("%s | %s | %s | %s | %s" % (os.path.basename(fpath), brief, name,
-                                                   reason.replace(PREFIX, "").replace("\n", " "), what))
+                v["line"] = "%s | %s | %s | %s | %s" % (os.path.basename(fpath), brief, name,
+                                                         reason.replace(PREFIX, "").replace("\n", " "), what)
         for u in sorted(set(unknown)):
-            fail(fpath, brief, "a block of type %s in the transcript is not one the scan knows: its calls may not have been judged" % u)
+            fail(fpath, brief, "a block of type %s in the transcript is not one the scan knows: its calls may not have been judged%s" % (u, tag))
         orphans = [i for i in results if i not in call_ids]
         if orphans:
-            fail(fpath, brief, "%d tool result(s) belong to no call in this transcript: a call line is missing" % len(orphans))
+            fail(fpath, brief, "%d tool result(s) belong to no call in this transcript: a call line is missing%s" % (len(orphans), tag))
         if calls == 0:
-            fail(fpath, brief, "no tool calls: nothing was judged")
+            fail(fpath, brief, "no tool calls: nothing was judged" + tag)
+    n_agents, n_calls, n_off, n_ref = len(agents), len(verdicts), 0, 0
+    for v in verdicts.values():     # the worst copy wins: any copy off-brief and not refused is off-brief
+        if "off" in v["states"]:
+            n_off += 1
+            print(v["line"])
+        elif all(st == "refused" for st in v["states"]):
+            n_ref += 1
     missing, covered = [], set()
     if os.path.isdir(os.path.join(out, "agents")):
         for d in sorted(os.listdir(os.path.join(out, "agents"))):
