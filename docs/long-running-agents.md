@@ -8,7 +8,7 @@ well over a hundred agents in two days, tested on two real devices).
 Most rules came from something that went wrong in it; where the page
 names no incident, the rule is practice.
 
-The job ran on Claude Code's Workflow tool. Rules 5, 8 and 10 depend on
+The job ran on Claude Code's Workflow tool. Rules 5, 8 and 10, and the section on compacting, depend on
 its resume and wake behaviour; the rest apply to any subagent setup.
 Where a rule says "in that job", it is what was seen on Claude Code
 2.1.351 on 2026-12-22 and 23. The rest of what the page says of Claude
@@ -18,7 +18,8 @@ read 2026-12-23.
 
 Three words: a **wave** is one group of agents and the agents that check
 their work. A **batch** is one wave of builders, a handful of items. A
-**run** is one launch of the orchestration tool.
+**run** is one launch of the orchestration tool. The **orchestrator**
+is the session that launches runs and keeps the ledger.
 
 ## Before the first agent
 
@@ -84,6 +85,35 @@ their work. A **batch** is one wave of builders, a handful of items. A
     ones that had finished
     ([workflows](https://code.claude.com/docs/en/workflows#which-agents-run-again)).
     Make a new option depend on the wave, so earlier waves keep theirs.
+
+### Compacting the orchestrator mid-job
+
+The orchestrator's context fills long before the job ends. Compact
+between two of its own steps, never in the middle of one:
+
+- **Write a resume section into the ledger first, then commit and
+  push it.** What is done, what is running (the run's id and its
+  items), how one batch is launched and joined, the decisions waiting
+  on the owner, the steps left at the end. Write it for a reader with
+  none of the conversation: after the compaction that reader is the
+  orchestrator.
+- **Check that nothing in flight depends on the conversation.** In
+  that job a background run did not: a batch of five builders ran
+  through a compaction and its end notice woke the session as usual.
+  A foreground command, or a step the orchestrator is halfway through
+  by hand, does: finish it first.
+- **The owner compacts.** In that job the orchestrator could not start
+  a compaction itself; it said when it was safe and the owner ran
+  `/compact`.
+- **Afterwards, act from the files, not from the summary.** Re-read the
+  ledger and the finished run's own output before the next step. In
+  that job, tools the session had loaded on demand had to be loaded
+  again, and files read before the compaction had to be read again
+  before editing them. Keep any data file a batch script reads beside
+  the ledger, not in scratch, so the resume section can point at it.
+
+Do it early. A compaction forced by a full context can happen mid-step,
+with no resume section written.
 
 ## Trusting the results
 
