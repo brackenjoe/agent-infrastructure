@@ -18,8 +18,8 @@ Python 3.12.
 | File | What it does |
 |---|---|
 | `security-audit-sandbox.sh` | Runs one command under bubblewrap inside a `systemd-run --user --scope`: no network but an isolated `lo`, a cleared environment, the target, an optional venv and the agent's scratch directory read-only, the host's `/usr` and a short list of `/etc` files read-only, one size-capped tmpfs as the only writable place, not kept. The scope caps memory (no swap), CPU, tasks and wall clock; `prlimit` caps file size; stdout and stderr are each capped. `selfcheck` runs each of 24 controls: the containment ones with an attempt that must be refused, the rest (start, exit status, loopback, environment with a canary that must be absent) with a run that must succeed, and an unrunnable command must exit 125. |
-| `security-audit-promote.py` | Copies a file from an agent's scratch to its kept `artifacts/`: retained directory descriptors, no-follow walks, `fstat` before and after, exclusive creation; refuses symlinks, hard links, FIFOs, sockets, devices, changing or oversized files. Standard library only. `selfcheck` plants each refused kind it can make without root and checks the device case against `/dev/null`. It is the promotion step the briefs name; nothing stops an agent with a shell copying into `artifacts/` another way. |
-| `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. |
+| `security-audit-promote.py` | Copies a file from an agent's scratch to its kept `artifacts/`: retained directory descriptors, no-follow walks, `fstat` before and after, exclusive creation; refuses symlinks, hard links, FIFOs, sockets, devices, changing or oversized files, any name that is not on the run's list, and always the names Claude Code, git or Python act on, such as `CLAUDE.md`, `.gitignore` and `conftest.py`. Standard library only. `selfcheck` plants each refused kind it can make without root and checks the device case against `/dev/null`. It is the promotion step the briefs name; nothing stops an agent with a shell copying into `artifacts/` another way. |
+| `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. `check` and `land` refuse an artifact whose name is not on the run's list. |
 | `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), the guard, git, jq, node and python3. |
 | `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. |
 | `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. |
@@ -203,7 +203,7 @@ gaps.
 
 ## What repeated runs taught
 
-From re-audits here between 2026-11-21 and 2026-12-11. The skill's
+From re-audits here between 2026-11-21 and 2026-12-19. The skill's
 method has a parent agent spawn reconnaissance agents, then hunters that
 look for defects, verifiers that reproduce each one, and a critic;
 `land` copies a finished run's records into the repository.
@@ -244,6 +244,16 @@ look for defects, verifiers that reproduce each one, and a critic;
 - **Name the command behind a fact the owner gives.** "Nothing uses that
   port" came from a grep for the number, and the code passed the port as
   a variable.
+- **Ask the verifier for the honest trigger.** One finding was filed as an
+  attack; asked whether legitimate use does it too, the verifier showed
+  that the operator's own second command did.
+- **Check that the user can reach a repair a fix names.** Two records
+  named a route that existed and that no page called.
+- **Give hunters the full artifact path,** `agents/<id>/artifacts/<file>`.
+  Four of five wrote the bare file name, and the ledger check failed.
+- **`git archive` applies end-of-line attributes,** and the check that the
+  target's files match their commit then fails. `* -text` in the target's
+  `.git/info/attributes` before setup avoids it; remove it after teardown.
 - **A budget of 10 covers one unit:** four reconnaissance agents, one
   hunter, two verifiers and one critic, with two in reserve.
 

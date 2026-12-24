@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are forty-seven failures from sixteen weeks,
-forty-five of them with the rule they produced.
+[incidents](docs/incidents.md) are fifty-two failures from sixteen weeks,
+fifty of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -194,7 +194,10 @@ The starter is what the cloud walkthrough installs. As it grows:
   live one, the installed sudo rules differ from their source, the
   switch for the path-less-commit hook is off, a gitlink or a
   nested git config that names a command is in the tree, a file Claude
-  Code loads at start is gitignored, the permission check has not run since the last Claude Code update, an
+  Code loads at start is gitignored, planted compiled or auto-loaded
+  Python (`.pyc`, `.so`, `.pth`, `sitecustomize.py`) is in the work directory, a virtual environment is not on the list, an
+  untracked `.gitignore` or `.gitattributes` is there, a service
+  runs a file the second agent can write, the permission check has not run since the last Claude Code update, an
   open-items heading ("Not done", "Still open", "Open items") sits in a
   docs file the list tool does not read, or anything untracked sits at the repo root. It warns when a path an
   installer writes on a host is in no capture list. When Claude Code has
@@ -204,7 +207,8 @@ The starter is what the cloud walkthrough installs. As it grows:
   and relaunched the check on every run. It is tied to our layout and
   not published; the list is the point. Run
   [`tools/check-permissions.sh`](tools/check-permissions.sh) after each
-  Claude Code update; it reports a Bash write to an agent file as `OPEN`
+  Claude Code update, once the Remote Control server has restarted on the new version
+  ([the agent server](docs/agent-server.md)); it reports a Bash write to an agent file as `OPEN`
   unless a Bash rule or a hook claims it. Before any push, run
   `check-visibility.sh OWNER REPO` from [publish-gates](https://github.com/brackenjoe/publish-gates), with
   the names from the remote's URL (a misspelt repo reads `private`): `ask`
@@ -244,7 +248,9 @@ wrong or missing for it, a correction is welcome
 Most rules are instructions the model is trusted to follow. These are
 enforced by something other than the model. The Claude Code rows were
 checked with `tools/check-permissions.sh` on versions from 2.1.289 to
-2.1.351. The last passing run was 2026-12-17, on 2.1.351. Its probes grew on
+2.1.351. The last passing run was 2026-12-18, on 2.1.351. It tests the
+installed version: the sessions here stayed on 2.1.332 from 2026-11-26 to
+2026-12-18 while, from 2026-12-08, it passed on later ones ([incidents](docs/incidents.md)). Its probes grew on
 2026-11-04, 2026-11-08, 2026-11-20 (the push-gate rules), 2026-11-26
 (the loader paths) and 2026-12-08 (the spawn guard), so the current set
 has run on 2.1.339, 2.1.349 and 2.1.351. On 2026-12-17 the negative
@@ -267,7 +273,7 @@ read 2026-12-17.
 | The agent cannot read or write your keys, your shell files or your sudo | a Unix account of its own, homes `0750` | It keeps its own credentials. Reaching its terminals from your account is one sudoers line or an SSH rule, your choice ([the agent as its own user](docs/agent-account.md)) |
 | What the agent may run as root | the sudo allowlist in `/etc/sudoers.d` | For accidents, not a hostile agent: `apt-get install` by package name is one step from root by construction, the deploy targets' allowlists reach it in one step by design, and a regular expression that looks tight can let a verb through (four did here; the probes are in the file's header) |
 | The agent's git token reaches only the repositories it is scoped to | a fine-grained token on selected repositories | When a public repository is off the token, nothing on the server can publish there ([the GitHub side](docs/github-repo.md)) |
-| A push to a public GitHub repository needs the owner's approval on the command | publish-gates' pre-push hook, which runs the visibility check and scans the pushed commits for cross-references, with `core.hooksPath` set globally | For mistakes, not a wall: `--no-verify` (or an abbreviation git accepts, such as `--no-verif`), a repository's own `core.hooksPath` or `git -c` skips it, `gh` writes a repository without a push, and a GitHub remote behind an SSH host alias defined only in an ssh config that git is told to use (`core.sshCommand`, `GIT_SSH_COMMAND` with `-F`, or a `GIT_SSH` wrapper script) passes as not checked if the alias name holds only letters, digits, dots and dashes (any other name is refused as unknown unless approved). The hook resolves an alias with `ssh -G`, which reads only the default ssh config and answers with the alias's own name for one it does not know. When `ssh -G` itself fails, times out, is not found or prints no hostname, the host is unknown and the push is refused unless approved (since 2026-11-10; before that, an alias with a plain name passed as not checked). `Bash` ask rules prompt on the approval and the publish script's `--push` in auto-mode sessions (2.1.316 and 2.1.317; the owner, 2026-11-03), and every `--no-veri`, `hooksPath` and `gh` rule prompted too, one command each (the owner, 2026-11-04 and 2026-11-20); `git commit -n` has no rule. They are string matches: a variable or a mixed-case key hides the command; `tools/check-permissions.sh` probes each `--no-veri`, `hooksPath` and `gh` rule spelled as in its table (`pg_rule`) with a harmless command, headless, and names any other Bash ask rule it finds without probing it ([the GitHub side](docs/github-repo.md)) |
+| A push to a public GitHub repository needs the owner's approval on the command | publish-gates' pre-push hook, which runs the visibility check and scans the pushed commits for cross-references, with `core.hooksPath` set globally | For mistakes, not a wall: `--no-verify` (or an abbreviation git accepts, such as `--no-verif`), a repository's own `core.hooksPath` or `git -c` skips it, `gh` writes a repository without a push, and a GitHub remote behind an SSH host alias defined only in an ssh config that git is told to use (`core.sshCommand`, `GIT_SSH_COMMAND` with `-F`, or a `GIT_SSH` wrapper script) passes as not checked if the alias name holds only letters, digits, dots and dashes (any other name is refused as unknown unless approved). The hook resolves an alias with `ssh -G`, which reads only the default ssh config and answers with the alias's own name for one it does not know. When `ssh -G` itself fails, times out, is not found or prints no hostname, the host is unknown and the push is refused unless approved (since 2026-11-10; before that, an alias with a plain name passed as not checked). `Bash` ask rules prompt on the approval and the publish script's `--push` in auto-mode sessions (2.1.316 and 2.1.317; the owner, 2026-11-03), and every `--no-veri`, `hooksPath` and `gh` rule prompted too, one command each (the owner, 2026-11-04 and 2026-11-20); `git commit -n` has no rule. They are string matches: a variable or a mixed-case key hides the command; `tools/check-permissions.sh` probes each `--no-veri`, `hooksPath` and `gh` rule spelled as in its table (`pg_rule`) with a harmless command, headless, and names any other Bash ask rule it finds without probing it. The hook does not run where a script turns hooks off, as this guide's own publish does in its staging clone: there the ask rule on `--push` is the gate, probed here since 2026-12-18 through the script's optional file of extra rows ([the GitHub side](docs/github-repo.md)) |
 | On the public repository, a session cannot create a branch, rewrite `main` or move a tag | rulesets with no bypass actors | read back through the API, not exercised: a test push would be a public act |
 | In the reference build: the agent server cannot reach the TAK server | Tailscale access rules | The web server can, and agents deploy to it; only the instruction to stop before a machine's ways in closes that path |
 | With your own machines: deploy targets hold no key back to the agent server | SSH: no key installed on the targets | |

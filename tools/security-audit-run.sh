@@ -86,7 +86,8 @@
 #           worktree's HEAD must equal worktree_ref (metadata: the commit
 #           setup made it at; checkout_ref or source_ref in older metadata);
 #           run-metadata.json present and
-#           parseable (FAIL otherwise), source_ref a 40-hex commit id, every
+#           parseable (FAIL otherwise), every file in agents/<id>/artifacts/
+#           on its promotion_allowlist and not a never-allowed name (see land), source_ref a 40-hex commit id, every
 #           target_files/target_trees dst relative with no `..` and no leading
 #           `-`; with --file, every target file present, regular, equal to
 #           `git show` of the reviewed commit (a failed git show is a FAIL)
@@ -126,7 +127,12 @@
 #           OUT is relative to the working directory.
 # land      first checks every source: the fixed files, recon/*.md,
 #           critic-wave-*.json, agents/<id>/result.json and every file in
-#           agents/<id>/artifacts/ must be regular files and not symlinks;
+#           agents/<id>/artifacts/ must be regular files and not symlinks and
+#           be named on run-metadata.json's promotion_allowlist (an unlisted
+#           name, a missing or empty list, or a never-allowed name is a FAIL:
+#           a dotfile, CLAUDE.md, CLAUDE.local.md, AGENTS.md, sitecustomize.py,
+#           usercustomize.py, conftest.py, *.pth, *.pyc, *.so, even if listed;
+#           `check` reports the same);
 #           recon/, agents/, each agents/<id>/ and each artifacts/ real
 #           directories, and every directory under OUT must be readable and
 #           searchable (-r, -x). Any failure is a FAIL naming the entry; nothing is
@@ -725,6 +731,58 @@ safe_rel() {
   return 0
 }
 
+# name_never NAME: NAME may not be promoted or landed even when listed:
+# a dotfile, an instruction file a later session loads, a Python startup
+# hook, a .pth, .pyc or .so. Compared lowercased. The same list is NEVER_* in
+# security-audit-promote.py: change both together.
+name_never() {
+  local n
+  { local LC_ALL=C; n="${1,,}"; }
+  case "$n" in
+    .*|claude.md|claude.local.md|agents.md|sitecustomize.py|usercustomize.py|conftest.py|*.pth|*.pyc|*.so) return 0 ;;
+  esac
+  return 1
+}
+
+# allow_load OUT: fills ALLOW from promotion_allowlist in OUT/run-metadata.json
+# (a regular file, a non-empty list of strings). Returns 1 if it cannot.
+allow_load() {
+  local mf="$1/run-metadata.json" n
+  ALLOW=()
+  { [ -f "$mf" ] && [ ! -L "$mf" ]; } || return 1
+  jq -e '(.promotion_allowlist | type) == "array" and (.promotion_allowlist | length) > 0
+         and (.promotion_allowlist | all(type == "string"))' "$mf" >/dev/null 2>&1 || return 1
+  while IFS= read -r -d '' n; do ALLOW+=("$n"); done \
+    < <(jq -j '.promotion_allowlist[] + "\u0000"' "$mf" 2>/dev/null)
+  [ "${#ALLOW[@]}" -gt 0 ]
+}
+
+# artifact_names OUT PREFIX: every entry in each agents/<id>/artifacts/ (the
+# parent's own directories too) must be on the metadata's allowlist and not a
+# never-allowed name; FAIL naming each that is not. Returns 1 on any FAIL.
+artifact_names() {
+  local out="$1" pre="$2" d id a n want listed bad=0 loaded=true
+  local -a ALLOW=()
+  allow_load "$out" || loaded=false
+  for d in "$out"/agents/*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -d "$d/artifacts" ] && [ ! -L "$d/artifacts" ] || continue
+    id="${d##*/}"
+    for a in "$d"/artifacts/{*,.[!.]*,..?*}; do
+      n="${a##*/}"
+      if name_never "$n"; then
+        FAIL "$pre agents/$id/artifacts/$n is a name that is never allowed (dotfile, CLAUDE.md, CLAUDE.local.md, AGENTS.md, sitecustomize.py, usercustomize.py, conftest.py, *.pth, *.pyc, *.so)"; bad=1
+      elif ! $loaded; then
+        FAIL "$pre agents/$id/artifacts/$n: run-metadata.json has no usable promotion_allowlist (a non-empty list of names), so no artifact is allowed"; bad=1
+      else
+        listed=false
+        for want in "${ALLOW[@]}"; do [ "$want" = "$n" ] && { listed=true; break; }; done
+        $listed || { FAIL "$pre agents/$id/artifacts/$n is not on the promotion_allowlist in run-metadata.json; the parent adds a name there"; bad=1; }
+      fi
+    done
+  done
+  return "$bad"
+}
+
 # mode_bits FILE: 100755 if the owner exec bit is set, else 100644.
 mode_bits() {
   local m
@@ -945,6 +1003,8 @@ cmd_check() {
     fi
   fi
 
+  artifact_names "$out" "check:" && OK "every artifact name is on the promotion allowlist and none is never-allowed"
+
   # (c) what the agents ran: the guard's scan of their transcripts. The scan
   # must run and exit 0 or 1; anything else (script missing, python missing, a
   # crash) is a FAIL, never a pass.
@@ -1024,12 +1084,13 @@ cmd_land() {
         if [ -L "$d/artifacts" ] || [ ! -d "$d/artifacts" ]; then
           FAIL "land: agents/$id/artifacts is not a real directory"; bad=1
         else
-          for a in "$d"/artifacts/* "$d"/artifacts/.[!.]*; do
+          for a in "$d"/artifacts/{*,.[!.]*,..?*}; do
             reg_file "$a" || { FAIL "land: agents/$id/artifacts/${a##*/} is not a regular file"; bad=1; }
           done
         fi
       fi
     done
+    artifact_names "$out" "land:" || bad=1
   fi
   # Every directory under OUT must be listable (-r and -x), or check could
   # not scan what the glob copies below would still reach.
@@ -1069,7 +1130,7 @@ cmd_land() {
       cp "$d/result.json" "$dest/agents/$id.json" && count=$((count + 1))
     fi
     if [ -d "$d/artifacts" ]; then
-      for f in "$d"/artifacts/* "$d"/artifacts/.[!.]*; do
+      for f in "$d"/artifacts/{*,.[!.]*,..?*}; do
         mkdir -p "$dest/agents/$id/artifacts" \
           && cp "$f" "$dest/agents/$id/artifacts/" && count=$((count + 1))
       done

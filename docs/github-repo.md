@@ -149,7 +149,10 @@ the API rather than exercised, since a test push would be a public act.
   (above). The approval hash is an unkeyed
   checksum of the target, base, tree and message: it makes sure what is
   pushed is what the dry run showed, and approves nothing. The ask rule is
-  the only approval. A sync guard stops the
+  the only approval: the script turns git hooks off in its staging clone, so
+  the pre-push hook does not run here. The owner approves the dry run's
+  output, and a tree that changes after that needs a new dry run and a new
+  approval ([incidents](incidents.md)). A sync guard stops the
   dry run when public `main` has moved (a merged pull request), until the
   change is brought into the private source.
 - **Release tags are made by hand** after a publish that changed a

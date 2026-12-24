@@ -26,6 +26,16 @@ Output, one line per REL, then a total:
     FAIL  refused REL: reason
     promoted K of M file(s), T bytes
 
+Only names on the run's allowlist are promoted. AGENT-DIR is <OUT>/agents/<id>;
+before anything is copied, <OUT>/run-metadata.json is read (a regular file, not
+a symlink, at most 1 MiB, a JSON object) and its `promotion_allowlist` (a
+non-empty list of file names) is taken. A REL not exactly in the list is
+refused, and then nothing at all is promoted in that call. Metadata that is
+missing, unreadable, malformed, without the key or with an empty list refuses
+everything (exit 1). The parent adds a name by editing that key in the
+metadata. Some names are refused even when listed (NEVER_*, below; the same
+list is `name_never` in security-audit-run.sh, which land and check apply).
+
 selfcheck builds a throwaway tree under tempfile.mkdtemp() and exercises every
 refusal against the same promote function, checking the refusal reason.
 
@@ -35,6 +45,7 @@ library only.
 """
 
 import errno
+import json
 import os
 import re
 import shutil
@@ -50,6 +61,14 @@ WIN_DEVICES = {"con", "prn", "aux", "nul"} | {f"com{i}" for i in range(1, 10)} |
 USAGE = ("usage: security-audit-promote.py promote AGENT-DIR REL [REL...] "
          "[--max-file N] [--max-total N]\n"
          "       security-audit-promote.py selfcheck")
+
+# Names never promoted or landed, even when listed, compared casefolded; any
+# path component counts. The same list is name_never() in
+# security-audit-run.sh: change both together.
+NEVER_EXACT = {"claude.md", "claude.local.md", "agents.md",
+               "sitecustomize.py", "usercustomize.py", "conftest.py"}
+NEVER_SUFFIX = (".pth", ".pyc", ".so")
+META_MAX = 1024 * 1024
 
 DEFAULT_MAX_FILE = 1024 * 1024
 DEFAULT_MAX_TOTAL = 4 * 1024 * 1024
@@ -101,6 +120,69 @@ def validate_rel(rel, seen):
 
 def shown(rel):
     return rel if re.fullmatch(r"[A-Za-z0-9._/-]+", rel) else repr(rel)
+
+
+# ----------------------------------------------------------- allowlist
+
+def name_never(name):
+    low = name.casefold()
+    return low.startswith(".") or low in NEVER_EXACT or low.endswith(NEVER_SUFFIX)
+
+
+def load_allowlist(agent_dir):
+    """Read promotion_allowlist from <OUT>/run-metadata.json, OUT being two
+    levels above AGENT-DIR. Raises Fail unless it is a non-empty list of
+    strings in a regular, non-symlink file of at most META_MAX bytes."""
+    path = str(agent_dir).rstrip("/")
+    out = os.path.dirname(os.path.dirname(path)) or "."
+    where = os.path.join(out, "run-metadata.json")
+    hint = "; no file is promoted. The parent lists names in promotion_allowlist of that file"
+    try:
+        dfd = os.open(out, DIR_FLAGS)
+    except OSError as e:
+        raise Fail(f"cannot open the run output directory {out}: {e.strerror}{hint}")
+    try:
+        try:
+            fd = os.open("run-metadata.json", SRC_FLAGS, dir_fd=dfd)
+        except OSError as e:
+            why = "a symlink" if e.errno == errno.ELOOP else e.strerror
+            raise Fail(f"cannot read {where}: {why}{hint}")
+    finally:
+        os.close(dfd)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Fail(f"{where} is not a regular file{hint}")
+        if st.st_size > META_MAX:
+            raise Fail(f"{where} is over {META_MAX} bytes{hint}")
+        data = _read_bounded(fd, st.st_size)
+    except Refused as e:
+        raise Fail(f"{where}: {e}{hint}")
+    except OSError as e:
+        raise Fail(f"cannot read {where}: {e.strerror}{hint}")
+    finally:
+        os.close(fd)
+    try:
+        meta = json.loads(data.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as e:
+        raise Fail(f"{where} does not parse as JSON ({e.__class__.__name__}){hint}")
+    if not isinstance(meta, dict):
+        raise Fail(f"{where} is not a JSON object{hint}")
+    allow = meta.get("promotion_allowlist")
+    if not isinstance(allow, list) or not allow or not all(isinstance(n, str) and n for n in allow):
+        raise Fail(f"{where} has no promotion_allowlist (a non-empty list of file names){hint}")
+    return allow
+
+
+def name_refusal(rel, allow):
+    """Reason REL may not be promoted, or None. REL is well formed."""
+    for comp in rel.split("/"):
+        if name_never(comp):
+            return f"name {shown(comp)} is never promoted, even when listed"
+    if rel not in allow:
+        return (f"name {shown(rel)} is not on the promotion allowlist {json.dumps(allow)}; "
+                "the parent adds a name by editing promotion_allowlist in the run's run-metadata.json")
+    return None
 
 
 # ------------------------------------------------------- classification
@@ -344,9 +426,38 @@ def open_agent(agent_dir):
                 os.close(fd)
 
 
+def check_ident(agent_dir):
+    ident = os.path.basename(str(agent_dir).rstrip("/"))
+    if not AGENT_ID.match(ident) or ident in WIN_DEVICES:
+        raise Fail(f"not a canonical agent id: {ident!r}")
+
+
 def promote(agent_dir, rels, max_file=DEFAULT_MAX_FILE, max_total=DEFAULT_MAX_TOTAL):
     """Promote each REL in order. Returns [(rel, ok, bytes_or_reason)].
-    Raises Fail when the agent directory cannot be used."""
+    Raises Fail when the agent directory or the allowlist cannot be used.
+    A REL refused by name refuses the whole call: nothing is promoted."""
+    check_ident(agent_dir)
+    allow = load_allowlist(agent_dir)
+    refusals = {}
+    probe = set()
+    for rel in rels:
+        try:
+            validate_rel(rel, probe)
+        except Refused:
+            continue  # its own reason comes from the loop below
+        why = name_refusal(rel, allow)
+        if why and rel not in refusals:
+            refusals[rel] = why
+    if refusals:
+        out, seen2 = [], set()
+        for rel in rels:
+            try:
+                validate_rel(rel, seen2)
+                why = refusals.get(rel) or "not promoted: another name in this call was refused"
+            except Refused as e:
+                why = str(e)
+            out.append((rel, False, why))
+        return out
     scratch_fd, artifacts_fd = open_agent(agent_dir)
     results = []
     seen = set()
@@ -477,6 +588,19 @@ def selfcheck():
         elsewhere = os.path.join(base, "elsewhere")
         for d in (scratch, arts, elsewhere):
             os.makedirs(d)
+        meta_path = os.path.join(base, "out", "run-metadata.json")
+        allowed = ["honest.txt", "nested/a/honest2.txt", "link.txt", "out.txt",
+                   "symdir/f.txt", "hard.txt", "fifo", "sock", "adir", "big.bin",
+                   "cum1.bin", "cum2.bin", "changing.txt", "dup.txt", "exists.txt",
+                   "evil/x.txt", "honest.txt/", "x"]
+
+        def set_meta(text=None, **keys):
+            """Write the run metadata; text overrides everything."""
+            if os.path.lexists(meta_path):
+                os.unlink(meta_path)
+            with open(meta_path, "w") as f:
+                f.write(text if text is not None else json.dumps(keys))
+        set_meta(promotion_allowlist=allowed)
 
         def put(rel, data):
             p = os.path.join(scratch, rel)
@@ -659,6 +783,73 @@ def selfcheck():
         r = run(["evil/x.txt"])
         expect_refused("dest-symlink", r, 0, "symlinked destination component",
                        os.listdir(elsewhere) == [], "; elsewhere still empty")
+
+        # allowlist: names
+        for n in ("ok1.txt", "ok2.txt", "unlisted.txt", ".dot", "CLAUDE.md", "Harness.py",
+                  "sitecustomize.py", "x.pth"):
+            put(n, b"n\n")
+        set_meta(promotion_allowlist=allowed + ["ok1.txt", "ok2.txt", ".dot", "CLAUDE.md",
+                                                 "harness.py", "sitecustomize.py", "x.pth"])
+        r = run(["ok1.txt"])
+        report("allow-listed", r[0][1] and os.path.isfile(os.path.join(arts, "ok1.txt")),
+               "a listed name is promoted")
+        r = run(["unlisted.txt"])
+        expect_refused("allow-unlisted", r, 0, "not on the promotion allowlist",
+                       not os.path.exists(os.path.join(arts, "unlisted.txt"))
+                       and "unlisted.txt" in r[0][2] and "ok1.txt" in r[0][2]
+                       and "run-metadata.json" in r[0][2])
+        r = run([".dot"])
+        expect_refused("allow-dotfile-listed", r, 0, "never promoted",
+                       not os.path.exists(os.path.join(arts, ".dot")))
+        r = run(["CLAUDE.md"])
+        expect_refused("allow-CLAUDE.md-listed", r, 0, "never promoted",
+                       not os.path.exists(os.path.join(arts, "CLAUDE.md")))
+        r = run(["sitecustomize.py"])
+        expect_refused("allow-sitecustomize-listed", r, 0, "never promoted",
+                       not os.path.exists(os.path.join(arts, "sitecustomize.py")))
+        r = run(["x.pth"])
+        expect_refused("allow-pth-listed", r, 0, "never promoted",
+                       not os.path.exists(os.path.join(arts, "x.pth")))
+        r = run(["Harness.py"])
+        expect_refused("allow-case-variant", r, 0, "not on the promotion allowlist",
+                       not os.path.exists(os.path.join(arts, "Harness.py")))
+        set_meta(promotion_allowlist=allowed + ["claude.MD", "ok2.txt"])
+        put("claude.MD", b"n\n")
+        r = run(["claude.MD"])
+        expect_refused("allow-never-casefolded", r, 0, "never promoted",
+                       not os.path.exists(os.path.join(arts, "claude.MD")))
+        before = _tree(arts)
+        r = run(["ok2.txt", "unlisted.txt"])
+        expect_refused("allow-mixed-bad", r, 1, "not on the promotion allowlist",
+                       not r[0][1] and "another name" in r[0][2] and _tree(arts) == before,
+                       "; the good name was not promoted either")
+        r = run(["ok2.txt", "../x"])
+        report("allow-mixed-syntax", r[0][1] and not r[1][1] and "'..'" in r[1][2],
+               "a syntax refusal alone does not hold back a listed name")
+
+        # allowlist: metadata
+        before = _tree(arts)
+        sym_target = os.path.join(base, "meta-target.json")
+        with open(sym_target, "w") as f:
+            f.write(json.dumps({"promotion_allowlist": ["honest.txt"]}))
+        for case, mk, needle in (
+                ("meta-missing", lambda: os.unlink(meta_path), "cannot read"),
+                ("meta-malformed", lambda: set_meta("{not json"), "does not parse"),
+                ("meta-not-object", lambda: set_meta("[]"), "not a JSON object"),
+                ("meta-no-key", lambda: set_meta(other=1), "no promotion_allowlist"),
+                ("meta-empty-list", lambda: set_meta(promotion_allowlist=[]), "no promotion_allowlist"),
+                ("meta-not-strings", lambda: set_meta(promotion_allowlist=["a", 1]), "no promotion_allowlist"),
+                ("meta-symlink", lambda: (os.path.lexists(meta_path) and os.unlink(meta_path),
+                                          os.symlink(sym_target, meta_path)), "a symlink"),
+                ("meta-oversized", lambda: set_meta('{"promotion_allowlist":["' + "a" * META_MAX + '"]}'),
+                 "bytes")):
+            mk()
+            try:
+                r = run(["honest.txt"])
+                report(case, False, f"accepted: {r}")
+            except Fail as e:
+                report(case, needle in str(e) and _tree(arts) == before, f"refused: {e}")
+        set_meta(promotion_allowlist=allowed)
 
         # agent-dir
         agents = os.path.join(base, "out", "agents")

@@ -79,8 +79,8 @@ what.
 
 ## The agents
 
-Fourteen, all listed here. Three are general, and `starter/` carries trimmed copies of all
-three; the rest are this setup's domains, listed so you can see the grain
+Sixteen, all listed here. Five are general, and `starter/` carries trimmed copies of three
+of them; the rest are this setup's domains, listed so you can see the grain
 at which a domain gets an agent.
 
 | Agent | Model | Area |
@@ -88,6 +88,8 @@ at which a domain gets an agent.
 | `manager` | the session's | The front door: reviews each request, routes it to the agent that fits, or does a few minutes' work itself |
 | `builder` | Sonnet, cannot spawn agents | Code to a settled design, one deliverable per brief, inside a fixed list of files |
 | `reviewer` | Opus, cannot edit or spawn | Read-only review by an agent with none of the drafting context: public prose, rule changes, check scripts against their threat model; and read-only audits of a repo's history, a host's record or a run of session transcripts against a stated rule, with every count coming from a command the report quotes |
+| `auditor` | Sonnet; Opus for reconnaissance and the critic; only `Read` and `Bash` | The working agent of a security audit: reconnaissance, hunting, verifying, critic. A hook holds it to read-only commands and the sandbox ([the harness](security-audit-harness.md)) |
+| `hostile` | Opus, only `Read` and `Bash` | Reads something the setup confines, such as a sandbox, a service account or a limited agent, as a hostile insider would, and returns ranked findings with a harmless check for each; it never touches a live system |
 | `box-keeper` | Opus | The Linux machines at the OS level: services, access, updates, backups, config captures; owns the machine record |
 | `web-apps` | Opus | The two web apps and the engines under them, their browser checks, and deploying them |
 | `ardupilot-programmer` | Opus | Anything that runs on or talks to an ArduPilot flight controller: scripts, parameters, SITL, radio firmware |
@@ -95,7 +97,7 @@ at which a domain gets an agent.
 | `airframe` | Opus | Frames, motors, props and packs; weight and thrust budgets; reading a first hover log |
 | `rf-sensing` | Opus | Receive-only RF detection and direction finding on a sensor node, and any claim about what it heard |
 | `tak-sme` | Opus | TAK Server users and certificates, what any feed sends, anything that must show on a device |
-| `stl-creator` | Opus | Printable parts: a description, photo or measurements in, a parametric model, STL and preview out |
+| `stl-creator` | Fable | Printable parts: a description, photo or measurements in, a parametric model, STL and preview out |
 | `brand` | Opus | The business's public face: the website and its publish path, the design system the apps share, and promo clips and stills; it never posts, and deploys the site only on the owner's word |
 | `client-docs` | Opus | Documents that go to one named reader, built as PDF with previews; it never sends anything |
 | `lab-partner` | Opus | A bench voice assistant: the listener, its display and its read-only link to a bench flight controller |

@@ -47,6 +47,9 @@
 #   teardown   a failed removal is reported and exits 1; a clean one
 #              reports "removed" and exits 0; an unknown id, and an id the
 #              metadata does not name, are refused with nothing removed
+#   artifact names  check and land refuse an unlisted artifact, a dotfile, a
+#              listed CLAUDE.md, .pth or case variant, and metadata without
+#              the promotion_allowlist; a listed extra name passes and lands
 #   enumeration  agents/x at mode 0311 with a --values canary: check and land
 #              FAIL, nothing landed; an unreadable .git/index with a dirty
 #              part: check FAILs
@@ -402,6 +405,14 @@ land_case() { # NAME PLANT-COMMAND-ARGS... ; plants a symlink, then lands
   cond "land: symlink at $name: nothing copied" test ! -e "$TMP/dest-$name"
 }
 # A real OUT that passes check: a setup run plus the files the validators want.
+# set_allow NAME...: the artifact names run-metadata.json lists (setup without
+# --sandbox writes no list; the fixtures that land artifacts need one).
+set_allow() {
+  local l
+  l=$(printf '%s\n' "$@" | jq -R . | jq -sc .) || return 1
+  jq --argjson l "$l" '. + {promotion_allowlist: $l}' "$OUTDIR/run-metadata.json" >"$OUTDIR/m.tmp" \
+    && mv "$OUTDIR/m.tmp" "$OUTDIR/run-metadata.json"
+}
 mk_good_out() {
   do_setup "$PART" --file "$PART/data.txt"
   echo '[]' >"$OUTDIR/findings.json"; echo '[]' >"$OUTDIR/coverage-ledger.json"
@@ -409,6 +420,7 @@ mk_good_out() {
   mkdir -p "$OUTDIR/recon" "$OUTDIR/agents/x/artifacts" "$OUTDIR/briefs"
   echo recon >"$OUTDIR/recon/a.md"; echo '{}' >"$OUTDIR/agents/x/result.json"
   echo ev >"$OUTDIR/agents/x/artifacts/e.txt"; echo brief >"$OUTDIR/briefs/b.md"
+  set_allow e.txt c.txt
 }
 mk_good_out
 run check "$OUTDIR"
@@ -436,6 +448,53 @@ land_case "agent-dir" bash -c "ln -s '$TMP/outside_agent' agents/y"
 land_case "artifact" bash -c "ln -s '$TMP/outside.txt' agents/x/artifacts/link.txt"
 land_case "critic-wave" bash -c "rm critic-wave-1.json && ln -s '$TMP/outside.txt' critic-wave-1.json"
 land_case "recon-dir" bash -c "rm -rf recon && ln -s '$TMP/outside_agent' recon"
+
+# --- check and land: artifact names must be on the promotion allowlist -----
+# art_case NAME FILE ALLOW...: a good OUT with FILE added to agents/x/artifacts
+# and ALLOW (e.txt always) as the list; FILE "" adds nothing.
+art_case() {
+  local name="$1" file="$2"; shift 2
+  mk_good_out
+  [ -z "$file" ] || echo "n" >"$OUTDIR/agents/x/artifacts/$file"
+  set_allow e.txt "$@"
+}
+art_refused() { # NAME FILE PATTERN ALLOW...
+  local name="$1" file="$2" pat="$3"; shift 3
+  art_case "$name" "$file" "$@"
+  run check "$OUTDIR"
+  expect "artifact names: $name: check FAILs" 1 "FAIL  check: agents/x/artifacts/$file" "$pat" "!every artifact name is on"
+  run land "$OUTDIR" "$TMP/dest-an-$name"
+  expect "artifact names: $name: land refuses" 1 "FAIL  land: agents/x/artifacts/$file" "FAIL  land refused; nothing copied" "!landed"
+  cond "artifact names: $name: nothing copied" test ! -e "$TMP/dest-an-$name"
+}
+art_refused "unlisted" other.txt "is not on the promotion_allowlist"
+art_refused "dotfile-listed" .gitignore "never allowed" .gitignore
+art_refused "dotfile-unlisted" .env "never allowed"
+art_refused "CLAUDE.md-listed" CLAUDE.md "never allowed" CLAUDE.md
+art_refused "case-variant-never" Claude.Local.MD "never allowed" Claude.Local.MD
+art_refused "pth-listed" evil.pth "never allowed" evil.pth
+art_refused "case-variant-unlisted" E.TXT "is not on the promotion_allowlist"
+art_case "extra-listed" harness2.py harness2.py
+run check "$OUTDIR"
+expect "artifact names: a listed extra name passes check" 0 "ok    every artifact name is on the promotion allowlist"
+run land "$OUTDIR" "$TMP/dest-an-extra"
+expect "artifact names: a listed extra name lands" 0 "landed 8 file(s)" "!FAIL"
+cond "artifact names: harness2.py landed" test -f "$TMP/dest-an-extra/agents/x/artifacts/harness2.py"
+art_case "no-key" ""
+jq 'del(.promotion_allowlist)' "$OUTDIR/run-metadata.json" >"$OUTDIR/m.tmp" && mv "$OUTDIR/m.tmp" "$OUTDIR/run-metadata.json"
+run check "$OUTDIR"
+expect "artifact names: metadata without the key: check FAILs" 1 "FAIL  check: agents/x/artifacts/e.txt: run-metadata.json has no usable promotion_allowlist"
+run land "$OUTDIR" "$TMP/dest-an-nokey"
+expect "artifact names: metadata without the key: land refuses" 1 "FAIL  land: agents/x/artifacts/e.txt: run-metadata.json has no usable promotion_allowlist" "!landed"
+cond "artifact names: metadata without the key: nothing copied" test ! -e "$TMP/dest-an-nokey"
+art_case "empty-list" ""
+jq '.promotion_allowlist = []' "$OUTDIR/run-metadata.json" >"$OUTDIR/m.tmp" && mv "$OUTDIR/m.tmp" "$OUTDIR/run-metadata.json"
+run land "$OUTDIR" "$TMP/dest-an-empty"
+expect "artifact names: an empty list: land refuses" 1 "no usable promotion_allowlist" "!landed"
+mk_good_out
+rm -rf "$OUTDIR/agents/x/artifacts"
+run land "$OUTDIR" "$TMP/dest-an-none"
+expect "artifact names: no artifacts needs no list" 0 "landed 6 file(s)"
 
 # --- check and land: a failed enumeration is never read as clean -----------
 if $isroot; then
