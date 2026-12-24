@@ -10,8 +10,9 @@ names no incident, the rule is practice.
 
 The aim is a job that keeps going without its owner. So the owner is
 asked once, at launch (rule 5), a choice made mid-run is written down
-and not asked (rule 10), and the orchestrator waits for the owner for three things only (rule
-12). One planned exception is compacting the orchestrator's context,
+and not asked (rule 10), and the orchestrator never stops the whole
+run to ask: single items wait for the owner, for the five reasons in
+rule 12, and the rest goes on. One planned exception is compacting the orchestrator's context,
 below, which in that job needed the owner's hand.
 
 The job ran on Claude Code's Workflow tool. Rules 6, 9 and 11, and the section on compacting, depend on
@@ -20,7 +21,8 @@ Where a rule says "in that job", it is what was seen on Claude Code
 2.1.351 from 2026-12-22 to 24. The rest of what the page says of Claude
 Code comes from the docs on [workflows](https://code.claude.com/docs/en/workflows)
 and [model configuration](https://code.claude.com/docs/en/model-config),
-read 2026-12-23.
+read 2026-12-23, and on [permission modes](https://code.claude.com/docs/en/permission-modes),
+read 2026-12-24.
 
 Four words: a **wave** is one group of agents and the agents that check
 their work. A **batch** is one wave of builders, a handful of items. A
@@ -56,7 +58,8 @@ is the session that launches runs and keeps the ledger.
    what the run will need. At the least: how many agents at once and
    what spend; which models, and what to do on a fallback; which tools
    the owner allows in advance; which private remotes it may push to
-   and whether it may merge (a public push still waits, rule 12); how
+   and whether it may merge (a public push still waits, rule 12, and a
+   grant in words does not answer a permission prompt, rule 9); how
    many review rounds a fix gets (rule 17 assumes one); which devices
    it may act on, how, and in which hours; whether old and new code may
    be loaded on a live system; what to do at a usage limit. Record the
@@ -84,10 +87,27 @@ is the session that launches runs and keeps the ledger.
    reviews the result.
 9. **No agent does anything that can prompt.** One agent's action
    waited over six hours for an approval while the owner slept. The
-   owner allows the tools the agents need before the run starts, and keep out of
-   their briefs what should ask. Agents commit in their own worktrees;
-   the orchestrator pushes between batches, to a private remote. A
-   public push still waits for the owner. With the Workflow
+   owner allows the tools the agents need before the run starts, and
+   the briefs keep out what should ask. Then prove it, as rule 4 does
+   for a model name. Before the launch questions of rule 5, one agent
+   of each role (reader, builder, reviewer) runs each action its brief
+   uses: an edit, a commit in its worktree, the test command, each
+   helper script. Run it the way the job will run, from the same
+   orchestration tool in the same permission mode, and read which
+   actions prompted. No mode approves what a rule says to ask about: it
+   prompts, or where nothing can prompt (`dontAsk` mode, `claude -p`)
+   it is refused
+   ([permission modes](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves)).
+   A workflow run pauses for an agent's prompt
+   ([workflows](https://code.claude.com/docs/en/workflows)). A rule's
+   pattern can match more than was meant: ours, written to guard a git
+   setting, also matched a command that only read it, and that read
+   waited over five minutes. What the owner granted in words at launch
+   does not answer such a prompt. Either the owner changes the rule
+   before launch, or the action stays the owner's and waits for them
+   (rule 12). Agents commit in their own
+   worktrees; the orchestrator pushes between batches, to a private
+   remote. A public push still waits for the owner. With the Workflow
    tool the session is notified when a run ends; elsewhere, run one
    batch per foreground call.
 10. **Keep a ledger on disk, and let the owner set the pace.** One row
@@ -96,7 +116,9 @@ is the session that launches runs and keeps the ledger.
     usage limit, and it is what the owner reviews. A choice that comes
     up mid-run goes in the ledger, not in a question: take the option
     that can be undone, or the smaller change if both can, write down
-    what it was, why, and what the other was, and go on. If neither can
+    what it was, why, and what the other was, and go on. As later items
+    are built on that choice, name them in its row: the owner then sees
+    what undoing it would cost. If neither can
     be undone, rule 12 applies. In that job many of the orchestrator's
     messages ended with a question to the owner; in a run with nobody
     there, each would have been a stop. A push-back on something the
@@ -112,12 +134,16 @@ is the session that launches runs and keeps the ledger.
     ones that had finished
     ([workflows](https://code.claude.com/docs/en/workflows#which-agents-run-again)).
     Make a new option depend on the wave, so earlier waves keep theirs.
-12. **The orchestrator stops and waits for the owner for three things
-    only.** Something that cannot be undone: a public push, creating,
+12. **An item waits for the owner for five things only, and the
+    orchestrator never stops the run to ask.** Something that cannot be undone: a public push, creating,
     changing or revealing a credential, a deletion rule 28 does not
     cover, and the like. An action on the world outside what was granted
-    at launch. A safety stop (rule 25). It is the item that waits: work
-    that does not depend on it goes on, and agents in flight finish.
+    at launch. A safety stop (rule 25). A push-back on something the
+    owner asked for (rule 10). An action the owner's permission rules
+    keep for the owner (rule 9). It is the item that waits: work
+    that does not depend on it goes on, and agents in flight finish. A
+    permission prompt is a wait nobody chose, and it can pause the
+    whole run; rule 9 is there to keep it from happening.
     Everything else is decided, recorded and continued. A refused action
     is not worked around, and the run never changes its own permissions:
     leave the item, record it, go on. A check that cannot be made takes
