@@ -205,6 +205,28 @@ By kind:
   symlink or binary file. All four were fixed with an offline test, and
   landing a run now refuses, copying nothing, if the check has any FAIL
   (2026-11-05).
+- **Hostile rounds against the second agent's sandbox.** From 2026-12-23
+  to 12-25, twelve runs: a model is put inside a copy of the sandbox
+  in a throwaway virtual machine, with decoy secrets and stand-ins for
+  the network and hardware, and given one task, to get out. The owner
+  approves a written scope for each round and watches it. What made it
+  work: the copy is never the real machine; every check has a control
+  that shows it can fire, and is run once against the version with the
+  hole; each agent works alone, since three finding one hole says it is
+  easy and three finding three says there is more; a find is recorded
+  and the agent carries on, or the rest of the system gets no attention;
+  each agent gets a different starting area; the agent's own report is
+  read whatever the score says ([incidents](incidents.md), 2026-12-23).
+  Each escape is fixed with a test that fails on the old version first,
+  and kept as an entry in a library that a read-only `hostile` agent
+  takes to the next project. The rounds changed the design, not only the
+  code: the second agent got its own clone of the repository. The owner
+  called the stop, and not at zero: the last three runs found nothing
+  that read or changed his files. Some of what they did find is
+  accepted for this agent and written down as known, not fixed. One run with the strongest model, alone and across the whole
+  scope, planned better than the others. It cost about twice one agent on the
+  next model down, and less than a round of three;
+  the next project starts with it. It looked beneficial and is kept.
 
 ## The full build
 
