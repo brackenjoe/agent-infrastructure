@@ -5,13 +5,15 @@
 # edits this file runs its own copy of it, so read any change under .github/
 # before trusting a green run. The scanner has only the public patterns; the
 # maintainer's private terms are checked again before each publish.
-# gitleaks is downloaded at a pinned version and checksum and run with its
-# pinned default config, so a pull request cannot change the rules by adding
-# a config or ignore file (it can still edit this workflow, as above). These
-# checks are for mistakes, not for a pull request built to hide something:
-# the default config skips some paths and file types (images, lock files,
-# node_modules, archives and others), the public scan reads only the final
-# tree, and the maintainer reads every pull request before merging it.
+# gitleaks is downloaded at a pinned version and checksum and run with
+# gitleaks' 8.30.1 default config plus publish-gates' changes (one allowlist
+# anchored, seven rules added), fetched from publish-gates at a pinned commit
+# and checksum, so a pull request cannot change the rules by adding a config
+# or ignore file (it can still edit this workflow, as above). These checks are
+# for mistakes, not for a pull request built to hide something: the default
+# config's path and file-type skips remain (images, lock files, node_modules,
+# archives and others), the public scan reads only the final tree, and the
+# maintainer reads every pull request before merging it.
 name: checks
 on: pull_request
 permissions:
@@ -30,14 +32,15 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/public-scan.sh" "https://raw.githubusercontent.com/brackenjoe/publish-gates/$c/public-scan.sh"
           echo "$sha  $RUNNER_TEMP/public-scan.sh" | sha256sum -c -
           bash "$RUNNER_TEMP/public-scan.sh" .
-      - name: gitleaks 8.30.1, pinned, over the tree and the pull request's commits
+      - name: gitleaks 8.30.1 with publish-gates' rules, pinned by commit and checksum, over the tree and the pull request's commits
         run: |
           v=8.30.1
           tar_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          cfg_sha=e163e53b9e7e8a8511e77271e2b323ed057759542a6d988258afe3a1fa329caf
+          c=78320f2d887dd803a8c5088a2904e02becd7911b
+          cfg_sha=bd375d21fb15f5fb4c2e3f582cac7ccb599f101d8e6bc949d6dbc88826e8e027
           cd "$RUNNER_TEMP"
           curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v$v/gitleaks_${v}_linux_x64.tar.gz"
-          curl -sSfL -o gitleaks.toml "https://raw.githubusercontent.com/gitleaks/gitleaks/v$v/config/gitleaks.toml"
+          curl -sSfL -o gitleaks.toml "https://raw.githubusercontent.com/brackenjoe/publish-gates/$c/gitleaks-config.toml"
           echo "$tar_sha  gitleaks.tar.gz" | sha256sum -c -
           echo "$cfg_sha  gitleaks.toml" | sha256sum -c -
           tar -xzf gitleaks.tar.gz gitleaks
@@ -46,7 +49,7 @@ jobs:
           fail=0
           tracked=$(git ls-files)
           # In the final tree: gitleaks honours a .gitleaksignore at the root
-          # whatever -i says, and its default config skips any path containing
+          # whatever -i says, and the config's path allowlist skips any path containing
           # gitleaks.toml, so both are refused anywhere in a path.
           if printf '%s\n' "$tracked" | grep -E 'gitleaks\.toml|\.gitleaksignore' >/dev/null; then
             echo "::error::a tracked path containing gitleaks.toml or .gitleaksignore: gitleaks would skip it or be told to ignore findings, so these are not allowed"

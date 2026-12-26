@@ -132,8 +132,10 @@ the API rather than exercised, since a test push would be a public act.
   somewhere to go that is not an issue ([SECURITY.md](../SECURITY.md)).
 - **A checks workflow on every pull request**
   ([`.github/workflows/check.yml`](../.github/workflows/check.yml)): the
-  public scan with the scanner taken from the base commit, gitleaks
-  pinned by version and checksum with its pinned default config, every
+  public scan with the [publish-gates](https://github.com/brackenjoe/publish-gates)
+  scanner pinned by commit and checksum, gitleaks pinned by version and
+  checksum with that repository's rules file (the default config with
+  one allowlist anchored and seven rules added), pinned the same way, every
   file readable by the scanner, relative links, and a warning on any
   change to a versioned page or to the workflow itself. It is for
   mistakes, not for a pull request built to hide something; the owner
