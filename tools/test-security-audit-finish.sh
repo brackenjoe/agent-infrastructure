@@ -18,7 +18,8 @@
 # unit left in_progress reported with exit 0; the guard that holds when
 # agent_id is cleared or agents/ moved away, the full-reset redo, and ledger
 # fields of the wrong type refused up front.
-# Then one smoke case each for handback, findings and derive, and usage.
+# Then one smoke case each for handback, findings and derive; the evidence
+# subcommand (one case per rule, the near misses, unreadable input); and usage.
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -468,6 +469,99 @@ run findings "$D"
 if [ "$rc" -eq 0 ] && [ "$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1]))))' "$D/findings.json")" = 3 ]; then ok "smoke findings: three records from candidates.json"; else bad "smoke findings" "rc=$rc out=$out err=$err"; fi
 run derive "$D"
 if [ "$rc" -eq 0 ] && grep -q '^## T A$' "$D/NEEDS-VALIDATION.md" && grep -q 'Hunter h1; Phase 3 verifier v1' "$D/NEEDS-VALIDATION.md"; then ok "smoke derive: NEEDS-VALIDATION.md carries the record and who-line"; else bad "smoke derive" "rc=$rc out=$out err=$err"; fi
+
+# ---------------------------------------------------------------------- evidence
+# evfix DIR CODE: a run with one confirmed verdict that passes all three rules
+# (sandbox run, artifact, captured output, control line). CODE edits meta
+# (run metadata), rec (the record) and d (the directory) before they are
+# written.
+evfix() {
+  mkdir -p "$1/agents/v1/artifacts"
+  python3 -I - "$1" "$2" <<'PYEOF'
+import json, os, shutil, sys
+d, code = sys.argv[1], sys.argv[2]
+open(d + "/agents/v1/artifacts/out.txt", "w").write("x\n")
+meta = {"sandbox_available": True}
+rec = {"fingerprint": "A", "verdict": "confirmed",
+       "evidence": [{"file": "a.py", "line": 1, "description": "$ python harness.py"},
+                    {"file": "a.py", "line": 2, "description": "control: the guarded call raises nothing"}],
+       "execution": {"instructions": ["run the harness"], "observed_result": "it crashed"}}
+ev = rec["evidence"]
+ex = rec["execution"]
+exec(code)
+json.dump(meta, open(d + "/run-metadata.json", "w"))
+json.dump({"A": {"verifier": "v1", "hunter": "h1"}}, open(d + "/candidates.json", "w"))
+json.dump({"decision": rec["verdict"], "record": rec}, open(d + "/agents/v1/result.json", "w"))
+PYEOF
+}
+# evcase NAME CODE RC OUTPUT: the whole stdout and the exit code, nothing written
+evcase() {
+  local dir="$TMP/ev$((pass + failn))" before
+  evfix "$dir" "$2"
+  before=$(snap "$dir")
+  run evidence "$dir"
+  if [ "$rc" -eq "$3" ] && [ "$out" = "$4" ] && [ "$(snap "$dir")" = "$before" ]; then
+    ok "evidence: $1"
+  else
+    bad "evidence: $1" "rc=$rc out=$out err=$err"
+  fi
+}
+CLEAN="evidence: 1 confirmed, 0 flagged"
+ONE="evidence: 1 confirmed, 1 flagged"
+NONE="evidence: 0 confirmed, 0 flagged"
+NL=$'\n'
+NOOUT='ev[0]["description"] = "read the source"; '
+
+evcase "a clean confirmed verdict passes" '' 0 "$CLEAN"
+evcase "a: no artifact" 'os.unlink(d + "/agents/v1/artifacts/out.txt")' 3 "A (v1): a$NL$ONE"
+evcase "a: an empty artifact" 'open(d + "/agents/v1/artifacts/out.txt", "w").close()' 3 "A (v1): a$NL$ONE"
+evcase "a: a symlink is not an artifact" 'p = d + "/agents/v1/artifacts/out.txt"; os.unlink(p); os.symlink("/etc/hostname", p)' 3 "A (v1): a$NL$ONE"
+evcase "a: confirmed without a sandbox" 'meta["sandbox_available"] = False' 3 "A (v1): a$NL$ONE"
+evcase "b: a hedge word and no captured output" "$NOOUT"'ex["observed_result"] = "This Should crash"' 3 "A (v1): b (hedge: Should)$NL$ONE"
+evcase "b: the first hedge word, a two-word one" "$NOOUT"'ex["observed_result"] = "it appears  to fail and would loop"' 3 "A (v1): b (hedge: appears to)$NL$ONE"
+evcase "b: a hedge in instructions" "$NOOUT"'ex["instructions"] = ["I expect a crash"]' 3 "A (v1): b (hedge: I expect)$NL$ONE"
+evcase "c: no control line" 'del ev[1]' 3 "A (v1): c$NL$ONE"
+evcase "c: control named mid-line only" 'ev[1]["description"] = "no control: was run"' 3 "A (v1): c$NL$ONE"
+evcase "c: a control line inside observed_result" 'del ev[1]; ex["observed_result"] = "crashed\ncontrol: no crash"' 0 "$CLEAN"
+evcase "hedge inside a longer word does not flag" "$NOOUT"'ex["observed_result"] = "likelihood high, it wouldn\u0027t, the shoulder, unlikely"' 0 "$CLEAN"
+evcase "hedge with a prompt line does not flag" 'ex["observed_result"] = "this should crash"' 0 "$CLEAN"
+evcase "hedge with a >>> line does not flag" "$NOOUT"'ex["observed_result"] = "should crash\n>>> f()"' 0 "$CLEAN"
+# shellcheck disable=SC2016  # the backticks are the fence under test
+evcase "hedge with a fenced block does not flag" "$NOOUT"'ex["observed_result"] = "should crash\n```\nboom\n```"' 0 "$CLEAN"
+evcase "hedge with the artifact path named does not flag" "$NOOUT"'ex["observed_result"] = "should crash, see agents/v1/artifacts/out.txt"' 0 "$CLEAN"
+evcase "hedge with the artifact cited by path does not flag" "$NOOUT"'ev[0].update(file="agents/v1/artifacts/out.txt", description="should crash")' 0 "$CLEAN"
+evcase "hedge with the artifact cited by bare name does not flag" "$NOOUT"'ev[0].update(file="out.txt", description="should crash")' 0 "$CLEAN"
+BARE='meta["sandbox_available"] = True; os.unlink(d + "/agents/v1/artifacts/out.txt"); del ev[1]; ev[0]["description"] = "it should"; '
+evcase "all three on one record" "$BARE" 3 "A (v1): a,b,c (hedge: should)$NL$ONE"
+evcase "needs_validation is never flagged" "$BARE"'rec["verdict"] = "needs_validation"' 0 "$NONE"
+evcase "rejected is never flagged" "$BARE"'rec["verdict"] = "rejected"' 0 "$NONE"
+P5='rv = {"A": "p1"}; json.dump(rv, open(d + "/record-verifiers.json", "w")); os.makedirs(d + "/agents/p1"); '
+evcase "a Phase 5 replacement is the record read" "$P5"'json.dump({"decision": "replace", "record": dict(rec, evidence=ev[:1])}, open(d + "/agents/p1/result.json", "w"))' 3 "A (v1): c$NL$ONE"
+evcase "a Phase 5 agent's artifact counts" "$P5"'os.makedirs(d + "/agents/p1/artifacts"); shutil.move(d + "/agents/v1/artifacts/out.txt", d + "/agents/p1/artifacts/out.txt"); json.dump({"decision": "verified"}, open(d + "/agents/p1/result.json", "w"))' 0 "$CLEAN"
+
+# evbad NAME WANT CODE: CODE runs on a written fixture; exit 2 naming WANT
+evbad() {
+  local dir="$TMP/evbad$((pass + failn))"
+  evfix "$dir" ''
+  (cd "$dir" && eval "$3")
+  run evidence "$dir"
+  case "$rc:$err" in
+    2:security-audit-finish:*"$2"*) ok "evidence: $1 exits 2" ;;
+    *) bad "evidence: $1" "rc=$rc out=$out err=$err" ;;
+  esac
+}
+evbad "a verdict that is not JSON" "agents/v1/result.json" 'echo "{" > agents/v1/result.json'
+evbad "a missing verdict" "agents/v1/result.json" 'rm agents/v1/result.json'
+evbad "a result without a record" "has no record" 'echo "{}" > agents/v1/result.json'
+evbad "no candidates.json" "candidates.json" 'rm candidates.json'
+evbad "no run metadata" "run-metadata.json" 'rm run-metadata.json'
+evbad "sandbox_available absent" "sandbox_available" 'echo "{}" > run-metadata.json'
+evbad "mistyped evidence" "mistyped" 'echo "{\"record\": {\"fingerprint\": \"A\", \"verdict\": \"confirmed\", \"evidence\": 3}}" > agents/v1/result.json'
+run evidence "$TMP/nonexistent"
+case "$rc:$err" in
+  2:*"OUT directory"*) ok "evidence: missing OUT exits 2" ;;
+  *) bad "evidence: missing OUT" "rc=$rc err=$err" ;;
+esac
 
 # ------------------------------------------------------------------------ usage
 run

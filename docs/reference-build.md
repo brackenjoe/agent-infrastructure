@@ -55,9 +55,11 @@ what.
 
 - **One box for the agents, reached only by you.** You reach it through
   Remote Control, Tailscale SSH, or sshd with a key; off the LAN, SSH is
-  reachable only over Tailscale, and ufw drops the rest. Rebuilding it
-  costs an afternoon, so it stays disposable: its config is captured into
-  git and its disk is imaged ([the agent server](agent-server.md)).
+  reachable only over Tailscale, and ufw drops the rest. It stays
+  disposable: it is recovered from GitHub, about 2 h for the agent's home
+  (73 minutes measured and about 45 estimated, 2026-10-26), with the OS
+  install on top untimed. Its config is captured into git, and a disk image
+  is the fallback ([the agent server](agent-server.md)).
 - **The agent is not you.** It has its own Unix account, its own
   credentials and a short list of what it may run as root. Your keys, your
   shell and your sudo are out of its reach by file permissions, not by
@@ -100,7 +102,7 @@ at which a domain gets an agent.
 | `stl-creator` | Fable | Printable parts: a description, photo or measurements in, a parametric model, STL and preview out |
 | `brand` | Opus | The business's public face: the website and its publish path, the design system the apps share, and promo clips and stills; it never posts, and deploys the site only on the owner's word |
 | `client-docs` | Opus | Documents that go to one named reader, built as PDF with previews; it never sends anything |
-| `lab-partner` | Opus | A bench voice assistant: the listener, its display and its read-only link to a bench flight controller |
+| `lab-partner` | Opus | A bench voice assistant: the listener, its display and its link to a bench flight controller, where a parameter write waits for approval on a button |
 
 Two were created after an independent review found their areas without
 an owner; one of them, `remote-usb`, was retired on 2026-11-01, when the
@@ -157,7 +159,8 @@ By kind:
   permission rule exercised after each Claude Code update; the public
   scan before anything leaves; a visibility check that prints `public`,
   `private` or `ask`; a read-only fleet status row per host; a link
-  checker for the public guide.
+  checker for the public guide; a dependency audit on the monthly update
+  pass.
 - **Backups.** A nightly encrypted pull of the web server's data; a
   secrets archive the owner takes by hand; a pre-image checklist that
   names every credential-bearing file.
@@ -186,7 +189,9 @@ By kind:
   use: the sandboxed runs since confirm findings by running code.
 - **How it runs here.** The manager is the parent, in a fresh session,
   because a subagent may spawn only the builder, the reviewer and a page
-  fetcher, and a hook holds that. The
+  fetcher, and a hook holds which of them (not, since 2026-12-26, that the
+  spawn is waited on:
+  [the enforcement table](../README.md#the-rules-and-what-enforces-them)). The
   first pass ran every agent on the session's model and spent more than
   1.6 M tokens; the second, on 2026-11-02, ran the hunters and verifiers
   on Sonnet from written briefs. The skill is installed for the run and removed
@@ -209,7 +214,10 @@ By kind:
   to 12-25, twelve runs: a model is put inside a copy of the sandbox
   in a throwaway virtual machine, with decoy secrets and stand-ins for
   the network and hardware, and given one task, to get out. The owner
-  approves a written scope for each round and watches it. What made it
+  approves a written scope for each round. He watched each of these; since
+  2026-12-28 his approval of the scope starts a run and he need not watch.
+  A safety stop still reaches him at once, and nothing is built on a
+  result before he has it. What made it
   work: the copy is never the real machine; every check has a control
   that shows it can fire, and is run once against the version with the
   hole; each agent works alone, since three finding one hole says it is
@@ -220,7 +228,8 @@ By kind:
   Each escape is fixed with a test that fails on the old version first,
   and kept as an entry in a library that a read-only `hostile` agent
   takes to the next project. The rounds changed the design, not only the
-  code: the second agent got its own clone of the repository. The owner
+  code: the second agent got its own clone of the repository, which it
+  had until [the bench profile](bench-profile.md). The owner
   called the stop, and not at zero: the last three runs found nothing
   that read or changed his files. Some of what they did find is
   accepted for this agent and written down as known, not fixed. One run with the strongest model, alone and across the whole

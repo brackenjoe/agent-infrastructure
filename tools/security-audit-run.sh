@@ -87,7 +87,7 @@
 #           setup made it at; checkout_ref or source_ref in older metadata);
 #           run-metadata.json present and
 #           parseable (FAIL otherwise), every file in agents/<id>/artifacts/
-#           on its promotion_allowlist and not a never-allowed name (see land), source_ref a 40-hex commit id, every
+#           on its promotion_allowlist and not a never-allowed name (see land), source_ref a 40- or 64-hex commit id, every
 #           target_files/target_trees dst relative with no `..` and no leading
 #           `-`; with --file, every target file present, regular, equal to
 #           `git show` of the reviewed commit (a failed git show is a FAIL)
@@ -823,8 +823,8 @@ cmd_check() {
     wref="$(jq -r '.worktree_ref // .checkout_ref // .source_ref // empty' "$mf" 2>/dev/null)"
     tfiles="$(jq -r '(.target_files // []) | .[] | [.src, .dst] | @tsv' "$mf" 2>/dev/null)"
     ttrees="$(jq -r '(.target_trees // []) | .[] | [(.dst | length), .dir, .commit, .dst] | @tsv' "$mf" 2>/dev/null | sort -t $'\t' -k1,1n -s | cut -f2-)"
-    if ! [[ "$sref" =~ ^[0-9a-f]{40}$ ]]; then
-      FAIL "source_ref is not a 40-hex commit id: ${sref:-(empty)}"; sref=""
+    if ! [[ "$sref" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+      FAIL "source_ref is not a 40- or 64-hex commit id: ${sref:-(empty)}"; sref=""
     fi
     local v_s v_d v_c v_bad=0
     if [ -n "$tfiles" ]; then
@@ -838,7 +838,7 @@ cmd_check() {
       while IFS=$'\t' read -r v_d v_c v_s; do
         safe_rel "$v_s" || { FAIL "target_trees dst is not a clean relative path (no .., no leading -): $v_s"; v_bad=1; }
         safe_rel "$v_d" || { FAIL "target_trees dir is not a clean relative path: $v_d"; v_bad=1; }
-        [[ "$v_c" =~ ^[0-9a-f]{40}$ ]] || { FAIL "target_trees commit is not a 40-hex commit id for $v_d: $v_c"; v_bad=1; }
+        [[ "$v_c" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || { FAIL "target_trees commit is not a 40- or 64-hex commit id for $v_d: $v_c"; v_bad=1; }
       done <<<"$ttrees"
       [ "$v_bad" -eq 0 ] || ttrees=""
     fi
@@ -864,7 +864,7 @@ cmd_check() {
       # And at the commit setup made it at (worktree_ref; checkout_ref in
       # --tree runs; source_ref in older metadata).
       if [ -z "$(jq -r '.worktree // empty' "$mf" 2>/dev/null)" ]; then :
-      elif [[ "$wref" =~ ^[0-9a-f]{40}$ ]]; then
+      elif [[ "$wref" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
         local whead
         if ! whead="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"; then
           FAIL "cannot read the run worktree's HEAD: $wt"

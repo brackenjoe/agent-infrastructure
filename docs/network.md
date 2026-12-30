@@ -22,7 +22,7 @@ Put every machine on one Tailscale network. Join each server with a tagged auth 
   ],
   "tests": [
     {"src": "tag:tak", "proto": "tcp", "deny": ["tag:agents:22", "tag:webserver:22", "tag:sensor:22"]},
-    {"src": "tag:agents", "proto": "tcp", "accept": ["tag:webserver:22", "tag:sensor:22"], "deny": ["tag:tak:22", "tag:tak:8443"]}
+    {"src": "tag:agents", "proto": "tcp", "accept": ["tag:webserver:22", "tag:sensor:22"], "deny": ["tag:tak:22", "tag:tak:8443", "tag:webserver:8000"]}
   ],
   "sshTests": [
     {"src": "tag:tak", "dst": ["tag:agents"], "deny": ["you", "agent", "root"]}
@@ -33,6 +33,10 @@ Put every machine on one Tailscale network. Join each server with a tagged auth 
 List the ports your own devices use; the first version of this policy
 gave them every port on every machine. `tests` and `sshTests` make the
 console refuse a save that breaks one of them, and name the failing test.
+`tag:webserver:8000` is an app port that listens on loopback only
+([the web server](web-server.md)), so nothing reaches it as things stand.
+The deny line is there so that a later grant that opened it would fail the
+save (no such grant has been tried against it).
 
 Nothing grants `tag:agents` a path to `tag:tak`, and a test says so; check the TAK server from your own device. The `ssh` block lets your phone or laptop use Tailscale SSH into the agent server (`tailscale set --ssh` on it), as the accounts it names, after you sign in again with your identity provider, every 12 hours by default (`check`; Tailscale, Tailscale SSH, read 2026-11-05): `you` and `agent` stand for your login and the agent's ([the agent as its own user](agent-account.md)). `autogroup:nonroot` would let any account but root log in; name the accounts you mean instead (Tailscale, Tailscale SSH and policy file reference, read 2026-10-17). Whether that list includes the agent's account decides how you reach its terminals.
 

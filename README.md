@@ -11,8 +11,8 @@ Unix user of its own, with a short list of what it may do as root.
 It scales from one cloud session with no server to a network of your own
 machines. It was written from the Claude Code setup Bracken Systems runs,
 and every practice here came from running it: the
-[incidents](docs/incidents.md) are fifty-seven failures from sixteen weeks,
-fifty-five of them with the rule they produced.
+[incidents](docs/incidents.md) are sixty-five failures from sixteen weeks,
+sixty-three of them with the rule they produced.
 [The reference build](docs/reference-build.md) is the setup they came
 from, in broad strokes, and why it is shaped that way. Codex is covered
 for the cloud path.
@@ -55,7 +55,11 @@ the agents and the reasons for each.
 3. **No check passes on an agent's word.** The builder reports each check
    with its pass and fail counts, and a check that did not run as not run.
    Whoever briefed it reruns those checks before reporting anything as
-   passed. A brief is the spawn prompt itself or a file kept in the
+   passed. One rerun is enough: where a domain agent already reran its
+   builders' checks on the very commit being merged, the manager reads its
+   output and spot-checks one suite, and reruns everything on a commit
+   nobody tested and on the one that goes live (a rule since 2026-12-28).
+   A brief is the spawn prompt itself or a file kept in the
    repository: one transcript audit here counted 39 briefs that pointed
    at scratch files deleted later. [`examples/brief-and-report.md`](examples/brief-and-report.md)
    is a real brief and report.
@@ -185,7 +189,22 @@ The starter is what the cloud walkthrough installs. As it grows:
   and `mcp__<server>__<tool>` in a cloud session with one repository, as
   seen here on 2026-10-17. In a cloud thread in a project, a repository's
   deny rules do not apply at all (settings, Settings in cloud sessions,
-  read 2026-12-17).
+  read 2026-12-17). A per-tool deny goes by the server's name and the
+  tool's, so a renamed server or a new tool is allowed until someone adds
+  it. To have no account connectors at all, set
+  `disableClaudeAiConnectors: true`, which works in any settings scope.
+  Plugins synced from the account have a second switch,
+  `syncClaudeAiPlugins: false`, in user settings (or managed settings): a
+  `false` in the project's settings is ignored
+  ([MCP](https://code.claude.com/docs/en/mcp) and the
+  [settings reference](https://code.claude.com/docs/en/settings-reference),
+  read 2026-12-26). Measured on 2.1.351 (2026-12-26) with both set: a fresh `claude mcp list` showed no
+  server and `claude plugin list` no synced plugin. A cloud session is not
+  tried; the docs say it keeps the connectors its host delivers. Skills
+  synced from the account have their own switch,
+  `syncClaudeAiSkills: false` (user, local or managed;
+  [skills](https://code.claude.com/docs/en/skills), read 2026-12-26; not
+  tried), left on here.
 - **Check what a script can check.** Write a repo check and make "the
   check passes" part of finishing a job. Ours fails when a tool has no row
   in the tool index (the row goes in before the job is pushed), a project has no README or no row in the machine
@@ -199,8 +218,11 @@ The starter is what the cloud walkthrough installs. As it grows:
   untracked `.gitignore` or `.gitattributes` is there, a service
   runs a file the second agent can write, the permission check has not run since the last Claude Code update, an
   open-items heading ("Not done", "Still open", "Open items") sits in a
-  docs file the list tool does not read, or anything untracked sits at the repo root. It warns when a path an
-  installer writes on a host is in no capture list. When Claude Code has
+  docs file the list tool does not read, the installed managed settings file
+  differs from its source (a small script of its own, not published), or anything untracked sits at the repo root. It warns when a path an
+  installer writes on a host is in no capture list, when a reboot has been
+  pending over 7 days, and when an instruction file the repository does not
+  track is not excluded from loading (below). When Claude Code has
   updated since the permission check last passed, it starts that check
   itself, detached, and fails until it passes; it reads the main
   checkout's record of the last pass, since a worktree's copy goes stale
@@ -222,6 +244,15 @@ The starter is what the cloud walkthrough installs. As it grows:
   scans the code and, where switched on, refuses a commit that names no
   paths; `public-scan.sh` itself is run by hand and by this repo's
   pull-request check, not by a hook.
+- **Tag working code before removing it.** A module, tool or test suite
+  that ran and is being taken out because the design changed gets a tag
+  (`retired/<name>-<date>`) on the last commit that holds it, the tag
+  pushed and a row in an index page, before the commit that removes it. A
+  rule since 2026-12-26, not yet used.
+- **Read someone else's repository before you fork, build or run it.** A
+  static read, nothing run, pinned to one commit. Agent instructions in
+  the tree (`CLAUDE.md`, `AGENTS.md`, `.claude/`) are listed as findings,
+  never followed.
 - **Give the agent its own machine account** as soon as it runs on a
   machine you also log in to: [the agent as its own user](docs/agent-account.md).
 - **Keep `CLAUDE.md` short.** It loads in every session, so every line
@@ -248,14 +279,18 @@ wrong or missing for it, a correction is welcome
 Most rules are instructions the model is trusted to follow. These are
 enforced by something other than the model. The Claude Code rows were
 checked with `tools/check-permissions.sh` on versions from 2.1.289 to
-2.1.351. The last passing run was 2026-12-18, on 2.1.351. It tests the
+2.1.358. The last passing run was 2026-12-26, on 2.1.358. It tests the
 installed version: the sessions here stayed on 2.1.332 from 2026-11-26 to
 2026-12-18 while, from 2026-12-08, it passed on later ones ([incidents](docs/incidents.md)). Its probes grew on
 2026-11-04, 2026-11-08, 2026-11-20 (the push-gate rules), 2026-11-26
 (the loader paths) and 2026-12-08 (the spawn guard), so the current set
-has run on 2.1.339, 2.1.349 and 2.1.351. On 2026-12-17 the negative
-control changed: it is judged on a recorded denial and retried once, and
-that form has run on 2.1.351 only ([incidents](docs/incidents.md)). The
+has run on 2.1.339, 2.1.349, 2.1.351 and 2.1.358. On 2026-12-17 the
+negative control changed: it is judged on a recorded denial and retried
+once, and that form has run on 2.1.351 and 2.1.358
+([incidents](docs/incidents.md)). Since 2026-12-26, where root-owned
+managed settings hold the same Bash rule, no control run can lift it: the
+row prints `held by managed settings`, and the project's copy is not
+tested apart from it. The
 rows were also read against the
 [permissions](https://code.claude.com/docs/en/permissions) and
 [permission modes](https://code.claude.com/docs/en/permission-modes) docs,
@@ -264,14 +299,15 @@ read 2026-12-17.
 | Rule | Enforced by | Limits |
 |---|---|---|
 | Creating or editing an agent file asks you first | the ask rule `Edit(//**/.claude/agents/**)` in `.claude/settings.json` | Holds in every mode for Claude Code's file tools; after a Bash `cd`, measured in auto and bypassPermissions only (2.1.318); see below the table. It does not stop a Bash command that writes the file: on 2.1.318 `sed -i` and a heredoc both did, and only a hook that denies held (below). Spawning an agent never prompts: `Agent(...)` allow rules do nothing, and auto mode drops them |
+| A deny rule, ask rule or hook in managed settings is in a file the agent cannot edit | on Linux, a root-owned `/etc/claude-code/managed-settings.json` | Measured on 2.1.351 (2026-12-26), fresh headless sessions: deny rules held against a command-line allow rule, bypass mode and emptied settings sources; an ask rule against a command-line allow, auto and bypass mode; a hook against a command-line allow and bypass with emptied sources. An allow rule in a user or project settings file was not tried against them. Of the three, only ask rules were rerun on 2.1.358. A session already running keeps the old file. Not in `starter/` |
 | Writing the other files Claude Code loads at start (`.claude/rules/`, `.claude/output-styles/`, `.claude/workflows/`) is refused in acceptEdits, and in bypassPermissions only once an ask rule names each path | Claude Code's own protection of `.claude` in acceptEdits, seen with empty settings; in bypassPermissions, an ask rule per path, such as `Edit(//**/.claude/rules/**)` | Measured on 2.1.330 (2026-11-26), headless, one run each, Edit tool only. Headless, a refusal is what a prompt becomes; that an interactive session asks a person is not shown. In bypassPermissions with no such rule all three were written. With the rule for `.claude/rules` alone, that path was refused and the other two were still written. With all three rules, all three were refused (also on 2.1.332, 2026-11-26). Default mode, auto mode, the Write tool and Bash writes are not probed. `starter/` does not carry the three rules. `tools/check-permissions.sh` reports these rows and they change its exit status only when your settings name the path |
 | The builder cannot spawn agents; the reviewer cannot edit or spawn | `disallowedTools` in their frontmatter | Bash remains in both, so "never commit" and "nothing you run writes" are rules the files state, not walls |
-| A subagent spawns only `builder`, `reviewer` and `web-fetch`, and only in the foreground | the PreToolUse hook [`agent-spawn-guard.py`](tools/claude-hooks/agent-spawn-guard.py) on the Agent tool, with `onFailure: block` | `web-fetch` is a page-fetching agent. It tells a subagent's call from the main conversation's by the `agent_id` field in the hook's input, which the docs give for "the subagent or in-process teammate the hook fires in" ([hooks reference](https://code.claude.com/docs/en/hooks), Common input fields, read 2026-12-10), so an agent-team teammate is held to the same rule (not tried here); a version whose subagent input lacked it would pass everything, and `tools/check-permissions.sh` probes for that from inside a real subagent. A missing `run_in_background` is denied, so the hook does not depend on the default. Exercised live on 2.1.332 and 2.1.339. Not in `starter/`: there only the manager spawns ([incidents](docs/incidents.md)) |
+| A subagent spawns only `builder`, `reviewer` and `web-fetch`, and never asks for the background | the PreToolUse hook [`agent-spawn-guard.py`](tools/claude-hooks/agent-spawn-guard.py) on the Agent tool, with `onFailure: block` | `web-fetch` is a page-fetching agent. It tells a subagent's call from the main conversation's by the `agent_id` field in the hook's input, which the docs give for "the subagent or in-process teammate the hook fires in" ([hooks reference](https://code.claude.com/docs/en/hooks), Common input fields, read 2026-12-10), so an agent-team teammate is held to the same rule (not tried here); a version whose subagent input lacked it would pass everything, and `tools/check-permissions.sh` probes for that from inside a real subagent. A `run_in_background` that is there and not false (`true`, `null`) is denied; a missing one passes since 2026-12-26. On 2.1.358 a subagent's Agent tool in an interactive session has no such field: what the model writes is dropped before the hook sees it, so the hook had refused every nested spawn (four that day). There the spawn returns at once, and the report comes later as a message that wakes the parent (one live run, the reply 6 s later). A parent that hands back first loses it; waiting is an instruction, not something the hook holds. Where the field does exist, as in a headless run, a call that leaves it out now passes, so the hook rests on the default. `tools/check-permissions.sh` probes headless, where the field exists, so it does not cover the interactive case. Exercised live on 2.1.332 and 2.1.339, when a missing flag was still denied. Not in `starter/`: there only the manager spawns ([incidents](docs/incidents.md)) |
 | A security-audit agent runs read-only commands, and the target's code only in the sandbox | the PreToolUse hook [`audit-agent-guard.py`](tools/claude-hooks/audit-agent-guard.py) on Bash and Read, with `onFailure: block`, and a scan of the transcripts by the run's final check | For mistakes, not a hostile agent: it reads the command's text, and its header lists the known gaps. It acts only on a subagent whose type is named `auditor`. It cannot tell one audit run from another; the scan can. Exercised live on 2.1.351 (2026-12-23), by hand: `tools/check-permissions.sh` does not probe it. Not in `starter/` ([the harness](docs/security-audit-harness.md)) |
 | Repo layout, index, links, captures, sudo source, idle worktrees, nested git configs | the repo check script | only when run |
 | No addresses, network names, private terms or credentials in a public push | publish-gates' `public-scan.sh`, then gitleaks | on every pull request here (public patterns only) and when run; does not replace reading the diff |
 | The agent cannot read or write your keys, your shell files or your sudo | a Unix account of its own, homes `0750` | It keeps its own credentials. Reaching its terminals from your account is one sudoers line or an SSH rule, your choice ([the agent as its own user](docs/agent-account.md)) |
-| What the agent may run as root | the sudo allowlist in `/etc/sudoers.d` | For accidents, not a hostile agent: `apt-get install` by package name is one step from root by construction, the deploy targets' allowlists reach it in one step by design, and a regular expression that looks tight can let a verb through (four did here; the probes are in the file's header) |
+| What the agent may run as root | the sudo allowlist in `/etc/sudoers.d` | On the agent server, exact command lines, meant to hold against a session steered by content it read and not only against a slip (since 2026-12-26; tested with `sudo -n -l` probes, so an aim and not a proof). Its one upgrade line still runs package maintainer scripts as root. The deploy targets' allowlists reach root in one step by design, and a regular expression that looks tight can let a verb through (four did here; [the agent as its own user](docs/agent-account.md#the-sudo-allowlist)) |
 | The agent's git token reaches only the repositories it is scoped to | a fine-grained token on selected repositories | When a public repository is off the token, nothing on the server can publish there ([the GitHub side](docs/github-repo.md)) |
 | A push to a public GitHub repository needs the owner's approval on the command | publish-gates' pre-push hook, which runs the visibility check and scans the pushed commits for cross-references, with `core.hooksPath` set globally | For mistakes, not a wall: `--no-verify` (or an abbreviation git accepts, such as `--no-verif`), a repository's own `core.hooksPath` or `git -c` skips it, `gh` writes a repository without a push, and a GitHub remote behind an SSH host alias defined only in an ssh config that git is told to use (`core.sshCommand`, `GIT_SSH_COMMAND` with `-F`, or a `GIT_SSH` wrapper script) passes as not checked if the alias name holds only letters, digits, dots and dashes (any other name is refused as unknown unless approved). The hook resolves an alias with `ssh -G`, which reads only the default ssh config and answers with the alias's own name for one it does not know. When `ssh -G` itself fails, times out, is not found or prints no hostname, the host is unknown and the push is refused unless approved (since 2026-11-10; before that, an alias with a plain name passed as not checked). `Bash` ask rules prompt on the approval and the publish script's `--push` in auto-mode sessions (2.1.316 and 2.1.317; the owner, 2026-11-03), and every `--no-veri`, `hooksPath` and `gh` rule prompted too, one command each (the owner, 2026-11-04 and 2026-11-20); `git commit -n` has no rule. They are string matches: a variable or a mixed-case key hides the command; `tools/check-permissions.sh` probes each `--no-veri`, `hooksPath` and `gh` rule spelled as in its table (`pg_rule`) with a harmless command, headless, and names any other Bash ask rule it finds without probing it. The hook does not run where a script turns hooks off, as this guide's own publish does in its staging clone: there the ask rule on `--push` is the gate, probed here since 2026-12-18 through the script's optional file of extra rows ([the GitHub side](docs/github-repo.md)) |
 | On the public repository, a session cannot create a branch, rewrite `main` or move a tag | rulesets with no bypass actors | read back through the API, not exercised: a test push would be a public act |
@@ -381,6 +417,35 @@ its own, holding only the files it must load, laid over read-only by
 something outside the model
 ([incidents](docs/incidents.md), 2026-11-22).
 
+**A checkout inside your project brings its instructions with it.** A
+`CLAUDE.md` in a subdirectory loads when a file beside it is read,
+gitignored or not (measured on 2.1.351, inside a `node_modules/`
+directory), so a third-party tree's file becomes instructions to your
+session. Exclude such trees with `claudeMdExcludes` in settings, a list
+of globs matched against absolute paths. The excludes are proven here for
+`CLAUDE.md` only, on 2.1.351; `CLAUDE.local.md` and `.claude/rules/`
+globs were not tested. `tools/check-instruction-files.py` names each
+`CLAUDE.md`, `CLAUDE.local.md` or `.claude/rules/` file in the tree that
+the repository does not track and no glob in `.claude/settings.json`
+covers; a directory it cannot read is named and the run fails. Its
+limits:
+
+- It reads one settings file. Excludes in user or local settings are not
+  merged, so it can report a file that is in fact excluded.
+- Its glob dialect is its own, with no braces or character classes, so
+  the same false report can come from a glob that uses them.
+- `*` and `**` match dot-directories. Whether Claude Code's globs do is
+  not checked here; if not, the script passes a file that loads.
+- Symlinked directories are not followed, so it misses what is behind
+  one.
+- Of the worktree directories, only the root's `.claude/worktrees/` is
+  skipped.
+- Any file the repository tracks counts as its own, so a merged or
+  vendored one never warns.
+- The root's own `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md` and
+  `.claude/rules/` are skipped even when untracked.
+- `@` imports and `AGENTS.md` are not looked at.
+
 Cloud sessions offer Accept edits, Plan and Auto, never bypass; in Accept
 edits, most file edits run without asking. The Protected paths section
 names no cloud exception (permission modes, Switch permission modes and
@@ -398,14 +463,26 @@ model follows it. For six weeks here the stop rule's own paths, the
 operator's `authorized_keys` and shell, were files the agent owned; the
 user split moved them onto this table.
 
+The Claude Code settings rules and hooks in that table, the managed row
+aside, sit in files the agent owns. A managed settings file is root's. One
+idea for it, used here since 2026-12-26: an always-blocked auto-mode rule
+(`autoMode.hard_deny`) against a shell command changing the session's own
+permission settings or hooks. One limit: a Bash allow rule takes a
+matching command past the classifier unless `autoMode.classifyAllShell`
+is on. That the managed `true` of that key
+beats a lower `false` was measured on 2.1.351 only.
+
 ## What is in this repo
 
 - `starter/`: the manager, builder, reviewer, rules and settings to start
   from (MIT-0)
 - `docs/`: the cloud walkthrough, the agent server, the agent as its own
   user, the GitHub side, the software, the network, the web server, TAK,
-  the incidents, the reference build, and
-  [long-running multi-agent jobs](docs/long-running-agents.md)
+  the incidents, the reference build,
+  [the security audit harness](docs/security-audit-harness.md),
+  [long-running multi-agent jobs](docs/long-running-agents.md), and
+  [the bench profile](docs/bench-profile.md): a voice assistant's sandbox
+  narrowed to its tasks, and how that was tested
 - `examples/`: a real builder brief and report; skeletons of a part's
   README, a tool index and a machine record
 - `host/`: the agent server's sudo allowlist, Remote Control unit, loop
@@ -417,12 +494,14 @@ user split moved them onto this table.
   in a throwaway repo, whether anything stops a Bash write to an agent
   file, that each push-gate Bash ask rule your settings carry refuses
   a harmless probe, and, when your settings carry the spawn guard, that
-  it refuses a subagent's spawn from inside a real subagent
+  it refuses a subagent's spawn from inside a real subagent; a push-gate
+  rule that managed settings also hold prints `held by managed settings`
+  and your project's copy is not tested
 - `tools/test-check-permissions.sh`: an offline test of
   `check-permissions.sh` against a stub `claude`, no model runs
 - `tools/claude-hooks/agent-spawn-guard.py`, `tools/test-agent-spawn-guard.sh`:
-  the PreToolUse hook that limits which agents a subagent may spawn, and
-  in the foreground only, and its offline test
+  the PreToolUse hook that limits which agents a subagent may spawn and
+  refuses one that asks for the background, and its offline test
 - `tools/claude-hooks/audit-agent-guard.py`, `tools/test-audit-agent-guard.sh`:
   the PreToolUse hook that holds a security-audit agent to its brief, the
   scan of its transcript after the run, and their offline test ([the
@@ -430,6 +509,9 @@ user split moved them onto this table.
 - `tools/claude-hooks/agent-file-guard.py`, `tools/test-agent-file-guard.sh`:
   the PreToolUse hook that denies a Bash write to an agent file, and its
   offline test
+- `tools/check-instruction-files.py`, `tools/test-check-instruction-files.sh`:
+  names the instruction files the repository does not track and no
+  `claudeMdExcludes` glob covers, and its offline test
 - `tools/context_stats.py`: context use per Claude Code transcript,
   aggregates only, for sizing what each session loads
 - `tools/not-done.py`: every part README's `## Not done` section printed

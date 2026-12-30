@@ -20,13 +20,13 @@ rebooted a host (the install notes below name them).
 
 | File | Goes to | Does |
 |---|---|---|
-| `90-agent-allowlist` | `/etc/sudoers.d/`, mode 0440, root | everything the agent's account may run as root: reads with fixed flags, and `apt-get -y --no-remove install` by package name; install beside any existing file, never over it (its header has the steps and the probes) |
+| `90-agent-allowlist` | `/etc/sudoers.d/`, mode 0440, root | everything the agent's account may run as root, as exact command lines: a few reads, `apt-get update` and one `upgrade` line, no install by name; logs come through the `systemd-journal` group instead. A first install goes beside any existing file, an update of this one over it (its header has the probes; the commands to install and undo are on [the account page](../docs/agent-account.md#the-sudo-allowlist)) |
 | `claude-remote.service` | the agent's `~/.config/systemd/user/` | starts the Remote Control loop in tmux at boot; `KillMode=process` keeps other tmux sessions alive on stop |
 | `claude-remote-loop.sh` | the agent's `~/.local/bin/`, executable | refuses to run in an untrusted directory, then keeps `claude remote-control` running with back-off |
 | `claude-tmux.bash` | append to the agent's `~/.bashrc` | a bare `claude` over SSH attaches to or creates a tmux session |
 | `99-lid.conf` | `/etc/systemd/logind.conf.d/` | a laptop keeps running with the lid shut |
 | `60-panic-reboot.conf`, `61-lockup-panic.conf` | `/etc/sysctl.d/` | a panic or detected lockup reboots the box |
-| `10-hardening.conf` | `/etc/ssh/sshd_config.d/` | no password or root logins, no agent or TCP forwarding; sorts before `50-cloud-init.conf`, whose `yes` would otherwise win |
+| `10-hardening.conf` | `/etc/ssh/sshd_config.d/` | no password or root logins, no agent or TCP forwarding, and an `AllowUsers` line, shipped commented out, that keeps the agent's own account out of sshd; sorts before `50-cloud-init.conf`, whose `yes` would otherwise win |
 | `failed-marker@.service` | `/etc/systemd/system/` | a hardened oneshot: when a unit that names it in `OnFailure=` fails, it writes the time into `/var/lib/fleet/failed/<unit>`; it sends no notification and holds no credential, so give the agent a check that lists that directory (in its status script, or a rule in `CLAUDE.md`), and it removes a marker once it has recorded the failure |
 | `failed-marker.tmpfiles.conf` | `/etc/tmpfiles.d/failed-marker.conf` | creates that directory, 0775 root:claude, so the agent's account can delete a marker without sudo |
 | `data-space` | `/usr/local/sbin/`, mode 0755, root | exits 0 if a mount point is under a percent-used threshold, 1 at or over it, 2 on error; it counts root-reserved blocks as used, so on ext4 (5 % reserved by default) it can read higher than `df`, and refuses a path that is not a separate mounted filesystem |
@@ -42,15 +42,31 @@ rebooted a host (the install notes below name them).
 | `test-reboot-gate.sh` | run in place | offline test of both scripts and the units; stubs `systemctl`, `loginctl`, `logger`, `curl`, `uname`, `uptime` and `sync` and contacts nothing; the lock cases hold a real fcntl lock and need python3 |
 
 **As the operator, root** (`sudo -s`; the agent's account has no password
-and none of this is on its allowlist):
+and none of this is on its allowlist). HOST is the machine's name, to
+replace. Paste each block whole:
 
-    adduser --disabled-password --comment "agent on agent-server" claude
-    usermod -aG dialout,plugdev claude
-    loginctl enable-linger claude
-    # the sudoers file, by the steps in its header
-    # the /etc drop-ins above, then:
-    sysctl --system && sshd -t && systemctl reload ssh
-    systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      adduser --disabled-password --comment "agent on agent-server" claude &&
+        usermod -aG dialout,plugdev,systemd-journal claude &&
+        loginctl enable-linger claude || echo "FAILED: read the lines above"
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
+
+Then the sudoers file, with the commands in [The agent as its own
+user](../docs/agent-account.md#the-sudo-allowlist) (the copy in the file's
+header is a comment, not pasteable), and copy the `/etc`
+drop-ins above into place. Then:
+
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      sysctl --system || echo "FAILED: sysctl --system, read the lines above"
+      sshd -t && systemctl reload ssh ||
+        echo "FAILED: sshd -t or the ssh reload, read the lines above"
+      systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target ||
+        echo "FAILED: the sleep masks, read the lines above"
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 Test `sshd -t` and a second SSH login before closing the one you are in.
 
@@ -62,21 +78,30 @@ unattended upgrade), a drop-in named after the full unit, suffix included, for e
     OnFailure=failed-marker@%n.service
 
 then `systemd-tmpfiles --create /etc/tmpfiles.d/failed-marker.conf` and
-`systemctl daemon-reload`. `systemctl show -p OnFailure <unit>` proves it took.
+`systemctl daemon-reload`. `systemctl show -p OnFailure UNIT` (UNIT is that unit's name) proves it took.
 
 To watch a volume's space, install `data-space`, `data-space@.service` and
 `data-space@.timer`, and add the failed-marker drop-in above for
 `data-space@.service`. A drop-in on the template covers every instance.
 Then, for `/srv/data`:
 
-    systemctl daemon-reload && systemctl enable --now "data-space@$(systemd-escape --path /srv/data).timer"
-    systemctl start "data-space@$(systemd-escape --path /srv/data).service"
-    journalctl -u "data-space@$(systemd-escape --path /srv/data).service" -t data-space -n 1
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      systemctl daemon-reload && systemctl enable --now "data-space@$(systemd-escape --path /srv/data).timer" ||
+        echo "FAILED: read the lines above"
+      systemctl start "data-space@$(systemd-escape --path /srv/data).service"
+      journalctl -u "data-space@$(systemd-escape --path /srv/data).service" -t data-space -n 1
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 The journal line says how full the volume is and whether it is over. To
 change the threshold for one volume, make that instance's drop-in directory:
 
-    mkdir -p "/etc/systemd/system/data-space@$(systemd-escape --path /srv/data).service.d"
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      mkdir -p "/etc/systemd/system/data-space@$(systemd-escape --path /srv/data).service.d"
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 and put `threshold.conf` in it:
 
@@ -89,11 +114,16 @@ To reboot a host only when it is quiet, install `reboot-gate`. It needs
 `failed-marker@.service` and its tmpfiles step from earlier in this README.
 As root, in the directory holding these files:
 
-    install -m 0755 reboot-gate reboot-gate-health /usr/local/sbin/
-    install -m 0644 reboot-gate.service reboot-gate.timer reboot-gate-health.service /etc/systemd/system/
-    install -m 0644 99-no-auto-reboot /etc/apt/apt.conf.d/
-    install -d -m 0755 /var/lib/reboot-gate
-    mkdir -p /etc/systemd/system/reboot-gate.service.d /etc/systemd/system/reboot-gate-health.service.d
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      install -m 0755 reboot-gate reboot-gate-health /usr/local/sbin/ &&
+        install -m 0644 reboot-gate.service reboot-gate.timer reboot-gate-health.service /etc/systemd/system/ &&
+        install -m 0644 99-no-auto-reboot /etc/apt/apt.conf.d/ &&
+        install -d -m 0755 /var/lib/reboot-gate &&
+        mkdir -p /etc/systemd/system/reboot-gate.service.d /etc/systemd/system/reboot-gate-health.service.d ||
+        echo "FAILED: read the lines above"
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 Put the failed-marker drop-in, as shown above, in both directories, as
 `failed-marker.conf`:
@@ -123,20 +153,32 @@ cloudflared's `/ready`. Do not list a service ordered after `multi-user.target`
 in `SERVICES`: the health unit is wanted by that target, so the service could
 not start until the check ended. Then, before enabling the timer:
 
-    systemctl daemon-reload
-    /usr/local/sbin/reboot-gate --dry-run
-    systemctl show -p OnFailure reboot-gate.service reboot-gate-health.service
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      systemctl daemon-reload || echo "FAILED: daemon-reload"
+      /usr/local/sbin/reboot-gate --dry-run
+      systemctl show -p OnFailure reboot-gate.service reboot-gate-health.service
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 Read every probe line of the dry run. `OnFailure` shows the expanded name: `failed-marker@` followed by the unit's
 own name and a second `.service`, for each of the two units. Then:
 
-    systemctl enable reboot-gate-health.service
-    systemctl start reboot-gate-health.service; cat /var/lib/reboot-gate/last-boot
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      systemctl enable reboot-gate-health.service || echo "FAILED: enable"
+      systemctl start reboot-gate-health.service; cat /var/lib/reboot-gate/last-boot
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 The record should read `result=ok`; the `;` shows it on a fail too. Then:
 
-    systemctl enable --now reboot-gate.timer
-    systemctl list-timers reboot-gate.timer
+    if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+      systemctl enable --now reboot-gate.timer || echo "FAILED: read the lines above"
+      systemctl list-timers reboot-gate.timer
+    else
+      echo "WRONG HOST or not root: $(hostname), nothing run"
+    fi
 
 Any login session blocks the window, the operator's own ssh included. So does
 a tmux or screen left running from an ssh login, and a desktop login. If

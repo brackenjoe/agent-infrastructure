@@ -65,9 +65,9 @@ the screens have changed.
   the command ran: an earlier version of this page said these rules did
   not prompt, from an agent's record that took one for the other. Ask the
   person.
-- **One owner merges.** Cloud sessions push their own branches and the
-  owner merges; on the server the agents commit to `main` and push. Nothing
-  is force-pushed.
+- **One owner merges.** On the server the agents commit to `main` and
+  push; if you use cloud sessions, they push their own branches and the
+  owner merges. Nothing is force-pushed.
 - **No cross-references to public repositories in commit messages.**
   `owner/repo#N`, `owner/repo@sha` and a GitHub item URL in a private
   commit message are linked by GitHub into the public item's timeline,
@@ -75,10 +75,12 @@ the screens have changed.
   `commit-msg` hook (publish-gates) refuses the linked forms in the repos
   listed in git config `gates.privateRepo`, and pre-push refuses the push;
   a fresh clone enables the hooks with `git config core.hooksPath <dir>`,
-  and the repo check fails when it is not set.
+  and the repo check fails when it is not set. The hooks also refuse the
+  shorter forms `user@sha`, `user#N` and `GH-N`.
 - **The noreply address** as the commit email. With email privacy on,
   GitHub refuses a push whose commits carry the private address (GH007).
-- **The Claude GitHub App on selected repositories only.** A cloud session
+- **If you use cloud sessions, the Claude GitHub App on selected
+  repositories only.** A cloud session
   can work in a private repository only when the app is installed on it
   ([Claude Code in the cloud](claude-code-cloud.md)); "Only select
   repositories" grants the least.
@@ -95,8 +97,8 @@ its own Unix user ([the agent as its own user](agent-account.md)).
   such a push until it was granted, 2026-10-17). Read the token's own
   settings page to know what it reaches; do not trust a record.
 - **Expiry is the owner's call.** A token that expires forces a rotation
-  the owner has to be around for; here the owner chose none, with the
-  reach kept short instead.
+  the owner has to be around for. Here the owner first chose none, with the
+  reach kept short instead, and has since set it to expire after 90 days.
 - **The token is a lock.** When a public repository is not being
   published, take it off the token. Then no session on the server can
   push there whatever a script or a rule says.

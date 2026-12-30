@@ -7,97 +7,160 @@
 # user and keeps full root through "%sudo ALL=(ALL:ALL) ALL" in /etc/sudoers,
 # with a password. Nothing here names the operator.
 #
-# Threat model: this narrows accidents (a stray "sudo systemctl restart ssh",
-# "sudo tailscale down", "sudo ufw disable"), not a hostile agent. apt-get
-# install by package name is still one step from root by construction: a
-# package's maintainer scripts run as root. Nothing else here installs or
-# starts what root runs.
+# Threat model, since 2026-12-26: a session running as the agent, steered by
+# content it read, must not reach root through sudo. Before that the list was
+# against accidents only. Every entry is an exact command line: fixed
+# arguments without wildcards match only themselves, and "" means "only with
+# no arguments" (sudoers(5), 1.9.15p5). A command written with neither takes
+# ANY argument. No regular expression, no free argument, nothing that
+# installs a package by name. The live list went from 31 entries to 15; this
+# template has 14, leaving out a read for a service of that host's own.
+# The live list was tested with `sudo -n -l` probes only: the above is what it
+# is for, not a proof.
 #
-# Every command spec is a POSIX extended regular expression (^...$), which
-# needs sudo 1.9.10 or later (1.9.15p5 here). A spec is checked by running
-# `sudo -n -l <command>` as the agent, which prints the command if it would
-# be allowed and runs nothing. The first version of this file (2026-10-24)
-# allowed four things it meant to refuse, found by a cold review on
-# 2026-10-26 and confirmed with that command:
-#   - `systemctl -p status restart ssh`: a leading option with an argument
-#     let any verb follow. The verb now comes first, and only argument-free
-#     flags from a fixed list may surround it.
-#   - `apt-get -y install openssh-server-`: a trailing `-` is apt's remove
-#     syntax, and `-y` also removes a conflicting package. A name now ends
-#     on a letter, digit or `+`, and `--no-remove` is required (which is
-#     what makes `-y` safe to require; see AGENT_APT below).
-#   - `journalctl --vacuum-time=1s`, `dmesg -C`: not reads. Long options are
-#     now a fixed list and dmesg's flags a fixed set.
-#   - `ss -K`: closes sockets, SSH and Tailscale included. `K` is out.
-# A second pass the same day, before any host ran the corrected forms,
-# matched them with the C library's regcomp (REG_EXTENDED), the engine sudo
-# uses, against the arguments joined by single spaces, as sudo joins them.
-# It found three more:
-#   - An empty argument: `journalctl -u ssh "" --vacuum-time=1s` joins to a
-#     double space, and a free argument written `[^-][^ ]*` matched the
-#     second space and then the option. Free arguments now begin `[^- ]`.
-#     That sudo keeps the double space was measured: `apt-get -s install ""
-#     shellcheck` is refused where `apt-get -s install shellcheck` lists.
-#   - `ss -D FILE` writes a file as root and `ss -F FILE` reads one. D and
-#     F are out with K; filter words such as `sport = :22` are allowed.
-#   - `install name=version-`: a version could end in `-`. It cannot now.
-# dmesg's -H is out too: it starts a pager, and a pager run as root can
-# start a shell.
-# A name ending in .deb with no slash is read as a package name, not a file
-# (apt 2.8.3, measured with a real .deb named foo.deb in the directory);
-# `./foo.deb` is read as a file, and the name class refuses it. A name that
-# is no package is tried as a glob and then a regex, so `install s.l`
-# selects many packages: still installs only, and --no-remove stops a run
-# that would remove one.
+# What it still lets happen: the one upgrade line runs, as root, the
+# maintainer scripts of whatever the configured sources offer. The agent
+# chooses when, never what. Installs by name are the operator's. When you do
+# one, know that a version named with "=" gets past an apt pin: with a -1
+# pin and no candidate shown, `apt-get -s install NAME=VERSION` still
+# planned the install (apt 2.8.4, 2026-12-26, simulation only).
+#
+# Logs need no sudo: put the agent in the `systemd-journal` group, then
+# journalctl and `systemctl status` read without it, and `journalctl -k`
+# stands in for dmesg. ss stays, exactly: without sudo it names the process
+# only for the account's own sockets.
+#
+# The two -o options on the upgrade line: dpkg's question about a changed
+# config file offers a shell, which would be root's (that this is a way to
+# root is a hypothesis). With them dpkg does not ask, and a file you
+# changed is kept, so look for *.dpkg-dist after a pass. No upgrade here has met the
+# question since, so the options are not exercised. ucf has a prompt of its
+# own that they do not reach.
+#
+# Why not regular expressions: the first two versions of this file used them,
+# and reviews found seven ways past. Two still teach something wherever a
+# pattern is used. An empty argument (`journalctl -u ssh "" --vacuum-time=1s`)
+# joins to a double space, and a free argument written `[^-][^ ]*` matched
+# the second space and then the option. And a package name or version that
+# may end in `-` is apt's remove syntax: `install openssh-server-` removes
+# sshd.
 #
 # Alias names must differ from every other file's under /etc/sudoers.d: two
 # files defining the same alias do not parse, and a tree that does not parse
 # leaves sudo refusing everything (visudo 1.9.15p5, measured 2026-10-24).
 #
-# Install (operator, root shell held open until proven from a second login):
-#   cat /etc/sudoers.d/<existing> 90-agent-allowlist | visudo -cf -
-#   install -m 0440 -o root -g root 90-agent-allowlist /etc/sudoers.d/90-agent-allowlist
-#   visudo -c
-# Then, from a second login: `sudo -v` as the operator asks for the password;
-# as the agent, `sudo -n -l` prints these forms, `sudo -n /usr/bin/id` is
-# refused, and so is each form named above. For the install rule:
-# `sudo -n -l /usr/bin/apt-get --no-remove install shellcheck` is refused
-# (no -y) and `sudo -n -l /usr/bin/apt-get -y --no-remove install
-# shellcheck` is listed. docs/agent-account.md has the steps.
+# Install (operator). Root is installing a file, so take it from the
+# repository's source, never from a fetch: a failed fetch leaves an empty
+# file, and an empty file passes `visudo -cf`. As root, copy it to /root,
+# compare its sha256 AND byte count (`sha256sum`, `wc -c`) with the source's,
+# print it, read the print, and install from that copy. The reading is the
+# check; the hash only shows the copy is the file named. Hold the root shell
+# open until a second login has proven the result.
+# Then, as root, one block, whole. It is printed below for reading only: it
+# is a comment here and is NOT pasteable (pasted as it stands it runs
+# nothing, prints nothing and exits 0). Copy it from docs/agent-account.md,
+# "The sudo allowlist", which also has the two undo blocks. HOST is the
+# machine's name, to replace. It checks the new file together with
+# /etc/sudoers (its include lines removed) and every other file under
+# /etc/sudoers.d, and installs only if that passes. It serves both cases:
+# a first install goes beside any earlier file (whose alias names must
+# differ), never over it; an update goes over the installed copy, which is
+# left out of the check and first saved in /root under a dated name that the
+# block prints. So the name 90-agent-allowlist must be free, or hold an
+# earlier copy of this file. A fresh host with no earlier file runs the same
+# block. Not a pipe from `cat`: a file it cannot read drops out, and visudo
+# passes what is left. One limit: a new file that holds only comments passes
+# every check; reading the printed copy is what catches it. This block has
+# run against scratch copies only (visudo 1.9.15p5; the root test, install
+# and the last `visudo -c` stood in for), not as root on a host.
+#     if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+#       new=/root/90-agent-allowlist
+#       dest=/etc/sudoers.d/90-agent-allowlist
+#       main=/etc/sudoers
+#       bak=$new.before-$(date -u +%Y%m%dT%H%M%SZ)
+#       ok=yes; others=(); t=
+#       [ -f "$main" ] && [ -r "$main" ] || { echo "cannot read $main"; ok=no; }
+#       [ -d /etc/sudoers.d ] && [ -r /etc/sudoers.d ] || ok=no
+#       for f in /etc/sudoers.d/*; do
+#         [ -e "$f" ] || [ -L "$f" ] || continue
+#         [ "$f" = "$dest" ] && continue
+#         if [ -f "$f" ] && [ -r "$f" ]; then others+=("$f"); else echo "cannot read $f"; ok=no; fi
+#       done
+#       [ "$ok" = yes ] && test -s "$new" && t=$(mktemp) &&
+#         { awk '!/^[[:space:]]*[#@]include(dir)?[[:space:]]/' "$main" &&
+#           awk 1 "${others[@]}" "$new"; } > "$t" &&
+#         visudo -cf "$t" &&
+#         { [ ! -e "$dest" ] || { [ ! -e "$bak" ] && cp -p "$dest" "$bak" &&
+#             echo "earlier copy saved as $bak"; }; } &&
+#         install -m 0440 -o root -g root "$new" "$dest" &&
+#         visudo -c || echo "FAILED: keep this shell open and read the lines above"
+#       rm -f "$t"
+#     else
+#       echo "WRONG HOST or not root: $(hostname), nothing run"
+#     fi
+# The undo is not in this block: pasted together with it, it undoes the
+# install. Keep the root shell open until a second login has proven sudo.
+#
+# Probes. `sudo -n -l COMMAND` as the agent lists and runs nothing: an
+# allowed command prints and exits 0, a refused one prints nothing and exits
+# 1. Type them without the backslashes of the rules below, and without the
+# "". Also `sudo -v` as the operator must still ask for the password.
+#   p() { if sudo -n -l "$@" >/dev/null 2>&1; then echo "LISTED  $*"; else echo "refused $*"; fi; }
+# LISTED, the 14 entries: /usr/sbin/lvs, /usr/sbin/vgs, ufw status, ufw
+# status verbose, sshd -T, sshd -t, test -r and cat of each ufw rules file,
+# ss -tulpn, /usr/bin/true, apt-get update and
+#   p /usr/bin/apt-get -y --no-remove --with-new-pkgs -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold upgrade
+# refused (each was refused on the live host on 2026-12-26, by the version of
+# the list installed then):
+#   p /usr/sbin/lvs --config x
+#   p /usr/sbin/lvs -o+devices
+#   p /usr/sbin/vgs --config x
+#   p /usr/sbin/pvs
+#   p /usr/bin/true x
+#   p /usr/bin/ss -ltnp
+#   p /usr/bin/ss -N x
+#   p /usr/sbin/ufw status numbered
+#   p /usr/sbin/ufw show added
+#   p /usr/sbin/sshd -T -f /tmp/x
+#   p /usr/bin/cat /etc/shadow
+#   p /usr/bin/apt-get update -q
+#   p /usr/bin/apt-get update -o APT::Update::Pre-Invoke::=x
+#   p /usr/bin/apt-get -o Dir::Etc=/tmp/x update
+#   p /usr/bin/apt-get install x
+#   p /usr/bin/apt-get full-upgrade
+#   p /usr/bin/apt-get -y --no-remove install sl
+#   p /usr/bin/journalctl -D /tmp/x
+#   p /usr/bin/journalctl -u ssh
+#   p /usr/bin/systemctl status ssh
+#   p /usr/bin/systemctl restart ssh
+#   p /usr/bin/dmesg
+#   p /usr/bin/sh -c id
+# and `sudo -n /usr/bin/id` asks for a password. docs/agent-account.md has
+# the reasons. This template differs from the live file in names and one
+# entry, and has been checked with `visudo -cf` only, not installed.
 
-# Reads. systemd 255 runs its pager in secure mode under sudo.
+# Read-only state.
 Cmnd_Alias AGENT_READ = \
-    /usr/bin/systemctl ^((--no-pager|--no-legend|--all|--full|--plain|-a|-l) )*(status|is-active|is-enabled|is-failed|show|cat|list-units|list-unit-files|list-timers|list-dependencies)( (--no-pager|--no-legend|--all|--full|--plain|-a|-l|[^- ][^ ]*))*$, \
-    /usr/bin/journalctl ^((-[a-zA-Z0-9]+|--(no-pager|no-hostname|quiet|since|until|unit|user-unit|grep|lines|boot|list-boots|output|reverse|follow|priority|identifier|disk-usage)(=[^ ]*)?|[^- ][^ ]*)( (-[a-zA-Z0-9]+|--(no-pager|no-hostname|quiet|since|until|unit|user-unit|grep|lines|boot|list-boots|output|reverse|follow|priority|identifier|disk-usage)(=[^ ]*)?|[^- ][^ ]*))*)?$, \
-    /usr/bin/ss ^((-[a-zA-CEG-JL-Z0-9]+|[^- ][^ ]*)( (-[a-zA-CEG-JL-Z0-9]+|[^- ][^ ]*))*)?$, \
-    /usr/bin/dmesg ^(-[TkxeLtuS]+( -[TkxeLtuS]+)*)?$, \
-    /usr/sbin/lvs, /usr/sbin/vgs, /usr/sbin/pvs, \
-    /usr/sbin/ufw status, /usr/sbin/ufw status verbose, /usr/sbin/ufw status numbered, /usr/sbin/ufw show added, \
+    /usr/sbin/lvs "", /usr/sbin/vgs "", \
+    /usr/sbin/ufw status, /usr/sbin/ufw status verbose, \
     /usr/sbin/sshd -T, /usr/sbin/sshd -t, \
     /usr/bin/test -r /etc/ufw/user.rules, /usr/bin/test -r /etc/ufw/user6.rules, \
     /usr/bin/cat /etc/ufw/user.rules, /usr/bin/cat /etc/ufw/user6.rules, \
-    /usr/bin/apt-get ^-s (install|upgrade|full-upgrade|dist-upgrade|autoremove|remove|purge)( --purge)?( [a-z0-9][a-z0-9.+:=~*-]*)*$, \
-    /usr/bin/true
+    /usr/bin/ss -tulpn, \
+    /usr/bin/true ""
 
-# Packages by name only: no "-o" (an apt option can run a command), no
-# local .deb path, no remove or purge (that could take openssh-server or
-# tailscale), no trailing "-" on a name or a version (apt's remove
-# syntax), and --no-remove so a conflicting package aborts the run instead
-# of being removed. "-y" is required and comes first: under it apt refuses
-# a "name=version" below the installed one ("Packages were downgraded and
-# -y was used without --allow-downgrades", apt 2.8.4), and
-# --allow-downgrades cannot pass the name pattern. Without -y the same
-# request stops at apt's prompt, which whoever ran it could answer. It is
-# apt that refuses, not sudo: the rule lists the command.
+# update: the upgrade line needs fresh lists. Exact, it admits no -o, so
+# apt's configuration is not overridden from the command line.
+# ":" and "=" in arguments are escaped, as sudoers(5) requires.
 Cmnd_Alias AGENT_APT = \
-    /usr/bin/apt-get ^(-qq? )?update( -qq?)?$, \
-    /usr/bin/apt-get ^-y (-qq? |--no-install-recommends )*--no-remove install( [a-z0-9]([a-z0-9.+-]*[a-z0-9+])?(:[a-z0-9]+)?(=[A-Za-z0-9.+:~-]*[A-Za-z0-9.+:~])?)+$
+    /usr/bin/apt-get -y --no-remove --with-new-pkgs -o Dpkg\:\:Options\:\:\=--force-confdef -o Dpkg\:\:Options\:\:\=--force-confold upgrade, \
+    /usr/bin/apt-get update
 
-# One alias per service the agent operates but does not install: its exact
-# start/stop/restart forms and the reads its checks make. Installing or
-# changing what root runs (files under /opt or /etc, unit or udev files,
-# systemd-run with a free command) stays the operator's, with a password.
+# For a service the agent operates but does not install: its exact forms, one
+# per line, no pattern. Installing or changing what root runs (files under
+# /opt or /etc, unit or udev files, systemd-run with a free command) stays
+# the operator's, with a password.
 # Cmnd_Alias AGENT_MYSERVICE = \
-#     /usr/bin/systemctl ^(start|stop|restart|reset-failed) myservice([.]service)?$
+#     /usr/bin/systemctl restart myservice.service
 
 claude ALL=(root) NOPASSWD: AGENT_READ, AGENT_APT

@@ -4,8 +4,8 @@
 #
 # Claude Code PreToolUse hook (matcher Agent): holds the rule in CLAUDE.md,
 # Delegating: the main conversation may spawn any agent; a subagent may spawn
-# only builder, reviewer and web-fetch (a page-fetching agent), and always in
-# the foreground. That is this setup's rule; the starter's CLAUDE.md does not
+# only builder, reviewer and web-fetch (a page-fetching agent), never asking
+# for the background, and waits for each report. That is this setup's rule; the starter's CLAUDE.md does not
 # carry it, since there only the manager spawns.
 #
 # Why: a review of session transcripts (2026-12-08) found three spawns by
@@ -35,9 +35,9 @@
 #   deny if tool_input.subagent_type is not in ALLOWED_TYPES (a missing or
 #     empty type is denied too, since it would start a general-purpose agent;
 #     so is fork);
-#   deny an allowed type unless tool_input.run_in_background is exactly false
-#     (a missing flag is denied too, so the hook does not depend on what the
-#     default is).
+#   deny an allowed type when tool_input.run_in_background is present and is
+#     anything but false (true, "true", null). A missing flag passes since
+#     2026-12-26: see the comment at that test for why, and what it costs.
 # ALLOWED_TYPES is the constant below. No environment variable changes it or
 # switches the hook off.
 #
@@ -118,10 +118,20 @@ def main():
         deny(f"only the manager spawns {label}; send out-of-domain work back up "
              "in your report (CLAUDE.md, Delegating)")
         return 0
-    if ti.get("run_in_background") is not False:
-        deny(f"spawn {st} with run_in_background: false: a subagent here is not "
-             "woken when a background agent finishes, and is made to hand back "
-             "unfinished (CLAUDE.md, Delegating)")
+    # A MISSING flag passes since 2026-12-26 (Joe, option B, on trial): on
+    # 2.1.358 a subagent's Agent tool in an interactive session has no
+    # run_in_background field. The model still writes it (as the text "false"
+    # in its transcript) and the harness drops it before this hook, so the
+    # hook saw it missing and refused every spawn (four that day, the last
+    # with "false" already accepted here). Such a spawn runs in the
+    # background whatever was asked; whether the parent gets the result is the
+    # live test in this script's row of tools/README.md. This does make the
+    # hook depend on the default where the field exists (headless runs):
+    # true, "true", null and any other value still deny.
+    if bg is not False and bg != "false" and "run_in_background" in ti:
+        deny(f"spawn {st} without run_in_background, or with it false, and do not "
+             "hand back until its report has arrived as a message: a hand-back "
+             "before it loses the work (CLAUDE.md, Delegating)")
         return 0
     log("pass")
     return 0

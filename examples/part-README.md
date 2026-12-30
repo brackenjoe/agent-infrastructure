@@ -35,7 +35,10 @@ state, not a diary; dated history goes in git or a `CHANGELOG.md` beside it.
 
 Only work the owner agreed should be done. No agent adds a line on its
 own say: it proposes the line in its reply and adds it on the owner's
-yes. A line moves to `CHANGELOG.md` the day it is done, so this list never
+yes. One exception: a step only the owner can take that work they asked
+for is stopped on (a package to install, a root command, something at the
+bench) is added without asking, one line, with the exact command or
+action, and nothing else rides on it. A line moves to `CHANGELOG.md` the day it is done, so this list never
 reads as a mix of done and not done. Whoever closes it moves it, in the
 same commit; a line is never marked done in place.
 

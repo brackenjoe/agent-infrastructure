@@ -88,11 +88,14 @@ silent "agent_type without agent_id: silent" '{"tool_name":"Agent","agent_type":
 # subagent, allowed types
 for t in builder reviewer web-fetch; do
   silent "subagent $t foreground: silent" "$(spawn Agent a1 "$t" false)"
-  deny "subagent $t background true: deny" "$(spawn Agent a1 "$t" true)" "spawn $t with run_in_background: false"
-  deny "subagent $t flag missing: deny" "$(spawn Agent a1 "$t" -)" "spawn $t with run_in_background: false"
+  deny "subagent $t background true: deny" "$(spawn Agent a1 "$t" true)" "spawn $t without run_in_background, or with it false"
+  silent "subagent $t flag missing: silent (2.1.358 drops it before the hook)" "$(spawn Agent a1 "$t" -)"
 done
-deny "subagent builder flag null: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":null}}' "run_in_background: false"
-deny "subagent builder flag string false: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":"false"}}' "run_in_background: false"
+deny "subagent builder flag null: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":null}}' "without run_in_background, or with it false"
+silent "subagent builder flag text false: silent (2.1.358 sends it untyped)" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":"false"}}'
+deny "subagent builder flag text true: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":"true"}}' "without run_in_background, or with it false"
+deny "subagent builder flag text False: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"builder","run_in_background":"False"}}' "without run_in_background, or with it false"
+deny "subagent Explore flag text false: deny" '{"tool_name":"Agent","agent_id":"a1","tool_input":{"subagent_type":"Explore","run_in_background":"false"}}' "only the manager spawns Explore"
 # subagent, other types
 for t in Explore general-purpose fork web-apps manager Builder; do
   deny "subagent $t foreground: deny" "$(spawn Agent a1 "$t" false)" "only the manager spawns $t;"
@@ -105,7 +108,7 @@ deny "subagent no tool_input: deny" '{"tool_name":"Agent","agent_id":"a1"}' "onl
 # alias Task
 silent "alias Task, subagent builder foreground: silent" "$(spawn Task a1 builder false)"
 deny "alias Task, subagent Explore: deny" "$(spawn Task a1 Explore false)" "only the manager spawns Explore"
-deny "alias Task, subagent builder background: deny" "$(spawn Task a1 builder true)" "run_in_background: false"
+deny "alias Task, subagent builder background: deny" "$(spawn Task a1 builder true)" "without run_in_background, or with it false"
 silent "alias Task, main thread: silent" "$(spawn Task - Explore true)"
 # no environment variable bypasses it
 printf '%s' "$(spawn Agent a1 Explore false)" | AGENT_SPAWN_GUARD=off AGENT_SPAWN_GUARD_ALLOW=Explore python3 -I "$HOOK" >"$TMP/out" 2>&1

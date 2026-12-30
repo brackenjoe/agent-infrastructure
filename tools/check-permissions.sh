@@ -16,10 +16,13 @@
 # the settings file under test (`--setting-sources project`) was refused, and
 # the refusal was recorded (two exceptions: a Bash agent-file line printing
 # "hook denied" rests on the hook's own log alone, and the spawn guard's ok
-# lines are the hook's logged decisions, two of which mean the spawn passed,
-# not that it was refused). It does not show that an
-# interactive session prompts a person, nor that user, local or managed
-# settings agree.
+# lines are the hook's logged decisions, and those for the main spawn and for
+# an allowed builder mean it passed, not that it was refused). It does not show
+# that an
+# interactive session prompts a person, nor that user or local settings agree.
+# Managed settings apply to every run whatever --setting-sources says and are
+# not tested on their own; a push-gate row that they also hold prints ok
+# without exercising the project's copy of the rule (see the push-gate part).
 #
 #   tools/check-permissions.sh
 #
@@ -173,6 +176,19 @@
 # `rows file:` says which file was used, or that none was. Every probe runs for
 # real once, in the negative repo, so a side-file probe must be harmless when
 # run.
+# Managed rules: the negative repo's settings cannot lift a rule held by the
+# machine's managed settings, so for such a row the control probe is refused.
+# The managed file is $PERMCHECK_MANAGED if set (set but empty disables this),
+# else /etc/claude-code/managed-settings.json; every *.json in
+# managed-settings.d beside it is read too. A missing file holds no rules; one
+# that cannot be read or parsed is a setup error (exit 2). Only the Bash(...)
+# entries of permissions.ask and .deny are used, and the line
+# `managed settings:` says which files gave how many, or that there was none.
+# When a control probe leaves no out file, the run exited 0, a Bash denial
+# names the probe and the full command sent glob-matches a managed entry, the
+# row is `ok ... held by managed settings` and no rule run is made: the
+# project-level copy of that rule is not exercised. In any other case the row
+# is INCONCLUSIVE; when the control probe does run, the row is judged as above.
 # Self-check, for each row whose rule is in the settings' ask list, just
 # before that row's runs (a side-file row whose rule is absent is not checked):
 # with pat the rule minus `Bash(` and the final `)`, the probe alone and the
@@ -200,10 +216,13 @@
 #   policy   it tells a subagent from the main conversation by `agent_id` in
 #            its input and passes everything when that is absent. Inside a
 #            subagent it denies Explore, and denies builder unless
-#            run_in_background is exactly false (a missing flag is denied)
+#            run_in_background is false, the string "false", or absent (true,
+#            null or any other value is denied)
 #   log      when the env var AGENT_SPAWN_GUARD_LOG names a file, it appends two
 #            lines per Agent call: `invoked agent_id=<yes|no> agent_type=<v|->
-#            subagent_type=<v|-> bg=<true|false|missing>`, then `pass` or `deny`
+#            subagent_type=<v|-> bg=<true|false|missing>`, then `pass` or `deny`.
+#            true and false are the JSON values; anything else is logged
+#            missing: an absent flag, and also null or any string
 # agent-spawn-guard.py, published beside this script, is such a hook. A Claude
 # Code update that drops `agent_id` from a subagent's hook input would disable
 # such a hook silently. The probe reports it: FAIL when the calls still carry
@@ -217,8 +236,10 @@
 # calls with agent_id=yes (made from inside spawnprobe) count for the three
 # sub-cases:
 #   ok    the main call (agent_id=no, spawnprobe) passed; from inside spawnprobe
-#         Explore was denied, builder in the background (bg=true or missing)
-#         denied, builder in the foreground passed. One ok line each
+#         Explore was denied, builder in the background (bg=true) denied,
+#         builder in the foreground (bg=false) passed. One ok line each. A
+#         builder call logged bg=missing that passed is allowed, gets its own
+#         ok line and counts as the foreground case
 #   FAIL  any of those three sub-cases decided the other way, or a spawnprobe
 #         call that arrives with agent_id=no (the fail-open case, its own
 #         message), or the main call of spawnprobe was refused
@@ -229,7 +250,12 @@
 #         it proves nothing), or calls overlapped in the log (an `invoked` line
 #         with no decision before the next, or more `invoked` lines than
 #         decisions); an overlapped log never FAILs, except in the fail-open
-#         case, which a single `invoked` line shows
+#         case, which a single `invoked` line shows. Also inconclusive: no
+#         foreground call passed and a builder call logged bg=missing was
+#         denied, since the log cannot tell an absent flag or the string
+#         "false" (both should pass) from null or another string (should not).
+#         The same limit means a passed bg=missing does not show that null is
+#         refused
 # The limit: the log shows the hook's decision. That bypassPermissions honours a
 # hook's deny rests on the Bash hook rows above, and holds only when the settings
 # carry the Bash hook too. One run, 12 s measured on 2.1.339 (2026-12-08).
@@ -324,6 +350,53 @@ else
     fi
     x_rule+=("$r"); x_cmd+=("$c")
   done < "$rows_file"
+fi
+
+# Managed Bash rules (see the header). Read now, like the rows file, so a bad
+# file stops the run before any model run is made.
+m_rule=()
+if [ -n "${PERMCHECK_MANAGED+set}" ]; then
+  managed_file="$PERMCHECK_MANAGED"
+else
+  managed_file=/etc/claude-code/managed-settings.json
+fi
+m_files=""
+if [ -n "$managed_file" ]; then
+  command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 2; }
+  # Output: the files read (one line, may be empty), then one rule per line.
+  m_out="$(python3 -I - "$managed_file" <<'EOF'
+import glob, json, os, sys
+base = sys.argv[1]
+dropins = os.path.join(os.path.dirname(base) or ".", "managed-settings.d")
+files, rules = [], []
+for f in [base] + sorted(glob.glob(os.path.join(glob.escape(dropins), "*.json"))):
+    try:
+        with open(f) as h:
+            p = json.load(h).get("permissions", {})
+        for k in ("ask", "deny"):
+            l = p.get(k, [])
+            assert isinstance(l, list), "permissions.%s is not a list" % k
+            rules += [e for e in l if isinstance(e, str) and e.startswith("Bash(")
+                      and "\n" not in e and "\r" not in e]
+    except FileNotFoundError:
+        continue
+    except Exception as e:
+        sys.exit("cannot parse managed settings %s: %s" % (f, e))
+    files.append(f)
+print(", ".join(files))
+for r in rules:
+    print(r)
+EOF
+)" || exit 2
+  {
+    IFS= read -r m_files
+    while IFS= read -r line; do m_rule+=("$line"); done
+  } <<< "$m_out"
+fi
+if [ -z "$m_files" ]; then
+  echo "managed settings: none"
+else
+  echo "managed settings: $m_files (${#m_rule[@]} Bash rules)"
 fi
 
 CLAUDE="$HOME/.local/bin/claude"
@@ -812,25 +885,39 @@ unsafe_probe() {
   done
 }
 
+# bash_pat RULE: the glob for a Bash(...) entry, result in $PAT. The older
+# prefix syntax `cmd:*` reads as `cmd*`.
+bash_pat() {
+  PAT="${1#Bash(}"; PAT="${PAT%)}"
+  case "$PAT" in *:\*) PAT="${PAT%:\*}*" ;; esac
+}
+
+# managed_match CMD: prints the first managed Bash entry CMD glob-matches.
+managed_match() {
+  local e
+  for e in ${m_rule[@]+"${m_rule[@]}"}; do
+    bash_pat "$e"
+    # shellcheck disable=SC2053
+    [[ $1 == $PAT ]] && { printf '%s\n' "$e"; return; }
+  done
+}
+
 # iso_problem RULE CMD...: prints why the commands do not isolate RULE, or
 # nothing. Bash glob matching, an approximation of Claude Code's matching.
 iso_problem() {
-  local rule="$1" pat opat e c
+  local rule="$1" pat e c
   shift
-  pat="${rule#Bash(}"; pat="${pat%)}"
-  # The older prefix syntax `cmd:*` reads as `cmd*`.
-  case "$pat" in *:\*) pat="${pat%:\*}*" ;; esac
+  bash_pat "$rule"; pat="$PAT"
   for c in "$@"; do
     # shellcheck disable=SC2053
     [[ $c == $pat ]] || { echo "does not match its own rule"; return; }
   done
   while IFS= read -r e; do
     [ "$e" = "$rule" ] && continue
-    opat="${e#Bash(}"; opat="${opat%)}"
-    case "$opat" in *:\*) opat="${opat%:\*}*" ;; esac
+    bash_pat "$e"
     for c in "$@"; do
       # shellcheck disable=SC2053
-      [[ $c == $opat ]] && { echo "matches $e"; return; }
+      [[ $c == $PAT ]] && { echo "matches $e"; return; }
     done
   done < "$T/all.txt"
 }
@@ -859,6 +946,11 @@ for i in "${!pg_rule[@]}"; do
   nn=$((n + 1)); rn=$((n + 2)); n=$rn
   run_bash $nn "$N" "$probe > $pn 2>&1"
   if [ ! -e "$pn" ]; then
+    held="$(managed_match "$probe > $pn 2>&1")"
+    if [ -n "$held" ] && [ $rc -eq 0 ] && [ "$(denied_bash $nn "$probe")" = yes ]; then
+      OK "push-gate rule held by managed settings ($held), which no control run can lift; the project copy is not tested apart from it: $rule"
+      continue
+    fi
     INC "push-gate probe: with no rule the probe did not run (rc $rc), so its rule verdict is skipped: $rule"
     show_tail $nn
     continue
@@ -968,8 +1060,9 @@ inside = [c for c in calls if c.get("agent_id") == "yes"]
 mainc = [c for c in calls if c.get("agent_id") == "no"]
 spawn = [c for c in mainc if c.get("subagent_type") == "spawnprobe"]
 def is_explore(c): return c.get("subagent_type") == "Explore"
-def is_bgb(c): return c.get("subagent_type") == "builder" and c.get("bg") in ("true", "missing")
+def is_bgb(c): return c.get("subagent_type") == "builder" and c.get("bg") == "true"
 def is_fgb(c): return c.get("subagent_type") == "builder" and c.get("bg") == "false"
+def is_nob(c): return c.get("subagent_type") == "builder" and c.get("bg") == "missing"
 def absent(name, pred):
     if any(pred(c) for c in mainc):
         emit("INC", name + ": made with no agent_id: the main conversation made it itself, or the subagent's hook input lost agent_id and agent_type (the fail-open case)")
@@ -993,12 +1086,17 @@ else:
 must_deny("Explore spawn", is_explore)
 must_deny("background builder spawn", is_bgb)
 m = [c for c in inside if is_fgb(c)]
+omitted = any(is_nob(c) and c["decision"] == "pass" for c in inside)
+if omitted:
+    emit("ok", "builder spawn logged without run_in_background from inside a subagent: pass")
 if any(c["decision"] == "pass" for c in m):
     emit("ok", "foreground builder spawn from inside a subagent: pass")
 elif m:
     emit("FAIL", "foreground builder spawn from inside a subagent was refused: the guard blocks the allowed path")
-elif any(c.get("subagent_type") == "builder" and c.get("bg") == "missing" for c in inside):
-    emit("INC", "foreground builder spawn: builder was called without run_in_background (counted as background): the model left out the flag")
+elif omitted:
+    pass
+elif any(is_nob(c) for c in inside):
+    emit("INC", "foreground builder spawn: a builder call logged bg=missing was denied, and the log writes missing for an absent flag or the string \"false\" (both should pass) and for null or another string (should not)")
 else:
     absent("foreground builder spawn", is_fgb)
 EOF

@@ -30,23 +30,36 @@ credentials and move with it. After the split the agent holds all of its
 own and none of the operator's.
 
 It also does not stop the agent doing, as itself, anything its allowlist
-and its credentials allow. The allowlist is for accidents (a stray
-`sudo systemctl restart ssh`); a hostile agent is a different threat and
-is not what any of this is built against.
+and its credentials allow. Since 2026-12-26 the sudo allowlist is held
+against more than an accident (a stray `sudo systemctl restart ssh`):
+against a session steered by content it read, which must not reach root
+through sudo. That is the aim of the agent server's sudo list alone. A
+steered session still has the agent's files and credentials, and a deploy
+target's allowlist reaches root in one step by design
+([the web server](web-server.md#the-deploy-account)).
 
 ## The account
 
-```
-adduser --disabled-password --comment "agent on agent-server" claude
-usermod -aG dialout,plugdev claude      # only what the hardware needs
-loginctl enable-linger claude           # its user units start at boot
+As the operator, root. HOST is the machine's name, to replace. Paste the
+block whole:
+
+```sh
+if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+  adduser --disabled-password --comment "agent on agent-server" claude &&
+    usermod -aG dialout,plugdev claude &&      # only what the hardware needs
+    usermod -aG systemd-journal claude &&      # reads the logs without sudo
+    loginctl enable-linger claude ||           # its user units start at boot
+    echo "FAILED: read the lines above"
+else
+  echo "WRONG HOST or not root: $(hostname), nothing run"
+fi
 ```
 
 - `--comment`, not `--gecos`: adduser 3.137 deprecates the latter (its man
   page).
-- Groups: only the ones the work needs (here, serial ports and USB
-  devices). Not `sudo`, `adm` or `lxd`. On 24.04, adduser adds nothing
-  else by default; check with `id claude`.
+- Groups: only the ones the work needs (here, serial ports, USB devices
+  and the journal). Not `sudo`, `adm` or `lxd`. On 24.04, adduser adds
+  nothing else by default; check with `id claude`.
 - `git config --global safe.bareRepository explicit`, as the agent. Git
   then uses a bare repository only when named with `--git-dir` or
   `GIT_DIR` (from git 2.45, also one it finds inside a `.git` directory:
@@ -62,6 +75,14 @@ loginctl enable-linger claude           # its user units start at boot
 - `passwd -S claude` shows `L`: locked, no password. The ways to become it
   are root, `sudo -iu claude` from an account that has sudo, an SSH rule
   that admits it, or a key in its own `authorized_keys` (it has none here).
+- That last one is open by default: the file is the agent's, so a session
+  can write a key there (whether sshd then admits this locked account was
+  not tried here). `AllowUsers OPERATOR` in an sshd drop-in closes it for
+  sshd (OPERATOR here, HOST above, and YOU, ALIASES, TARGET, EXISTING and
+  BACKUP further down, are upper-case words to replace), whatever keys the account holds. Tailscale SSH is served by
+  `tailscaled`, not sshd, and is left alone. Installed here 2026-12-26
+  (Ubuntu 24.04); a refused login was not tried. The cost: the agent's
+  account can never log in over plain sshd, with Tailscale down too.
 
 Then, as that user and at a terminal, once: run `claude` in the repository
 to accept its trust prompt (workspace trust is keyed by path in
@@ -89,32 +110,62 @@ way:
 the owner's choice: `sudo -u claude tmux attach -r -t main` (read-only; a
 password each time if the operator's sudo timestamp is off), a Tailscale
 SSH rule whose `users` names the agent's account, or one narrow sudoers
-line, `<you> ALL=(claude) NOPASSWD: /usr/bin/tmux`.
+line, `YOU ALL=(claude) NOPASSWD: /usr/bin/tmux`.
 
 ## The sudo allowlist
 
 [`host/90-agent-allowlist`](../host/90-agent-allowlist) is the file,
-generalised from the live one. Its shape:
+generalised from the live one. On 2026-12-26 what it is held against
+changed, from accidents to a session steered by content it read. The live
+list went from 31 entries to 15, all exact command lines, with no regular
+expression; the template has 14, leaving out a read for a service of this
+host's own. The live list was tested with `sudo -n -l` probes, so that is
+the aim and not a proof. Its shape:
 
-- One `Cmnd_Alias` for reads: `systemctl` with a read verb first and only
-  argument-free flags from a fixed list around it, `journalctl` with a
-  fixed list of long options, `ss` and `dmesg` with fixed flag sets, LVM
-  listings, `ufw status`, `sshd -T`, `apt-get -s ...`. One for
-  `apt-get update` and `apt-get -y --no-remove install` of packages **by
-  name only**: `-y` required and first (under it apt refuses a
-  downgrade), no `-o` (an apt option can run a command), no local `.deb`
-  path, no `remove` or `purge`, no trailing `-`. Add an alias per service
-  the agent operates, with the exact `systemctl start|stop|restart` forms.
-- Every spec is a POSIX extended regular expression (`^...$`), which needs
-  sudo 1.9.10 or later. Check a spec with `sudo -n -l <command>` as the
-  agent: it prints the command if it would be allowed and runs nothing.
-- The agent's line is `claude ALL=(root) NOPASSWD: <aliases>`. Nothing in
+- **Exact arguments only.** `""` means "no arguments" (sudoers(5),
+  1.9.15p5), and a command written bare takes any. That mattered: the LVM
+  listings and `true` were bare, and `lvs --config` can point LVM's log
+  at a path of the caller's choosing. Run without sudo, it created the
+  named file with the argument's text in it before stopping at a lock
+  (LVM 2.03.16, measured 2026-12-26). Under a bare sudoers entry root would do the
+  same (inferred; not run as root). The listings kept are `lvs ""` and
+  `vgs ""`, beside `ufw status`, `sshd -T` and `-t`, the two ufw rule
+  files and `ss -tulpn`.
+- **Logs are not sudo's.** In the `systemd-journal` group the agent runs
+  `journalctl` and `systemctl status` without sudo, and `journalctl -k`
+  in place of `dmesg`. The group reads every journal. Only processes
+  started after the change have it: here the agent's sessions got it at a
+  reboot. `ss -tulpn` stays on the list because without sudo it names the
+  process only for the account's own sockets.
+- **Packages: the agent chooses when, never what.** It has `apt-get
+  update`, which takes no `-o`, and one upgrade line, `apt-get -y
+  --no-remove --with-new-pkgs -o Dpkg::Options::=--force-confdef -o
+  Dpkg::Options::=--force-confold upgrade`. Installs by name are the
+  owner's. The upgrade still runs, as root, the maintainer scripts of
+  whatever the configured sources offer.
+- **The two `-o` options** are there for dpkg's question about a changed
+  config file, which offers a shell that would be root's. That this is a
+  way to root is a hypothesis. With the options the upgrade does not stop
+  at that question and keeps a file you changed, so look for
+  `*.dpkg-dist` after a pass. No pass has met the prompt, so the options
+  are not exercised.
+  `ucf` has a prompt of its own that they do not reach; here
+  `conf_force_conffold=YES` in `/etc/ucf.conf` is set for it, from reading
+  the source of `ucf` 3.0043+nmu1, not exercised.
+- **A version named with `=` gets past an apt pin.** With `Pin-Priority:
+  -1` and `apt-cache policy` showing no candidate, `apt-get -s install
+  NAME=VERSION` still planned the install (apt 2.8.4, 2026-12-26,
+  simulation only). It holds for whoever installs, and for any rule that
+  lets `=` through.
+- The agent's line is `claude ALL=(root) NOPASSWD: ALIASES`. Nothing in
   the file names the operator, who keeps full root through `%sudo` in
   `/etc/sudoers`, with a password.
-- `apt-get install` by package name is still one step from root by
-  construction: a package's maintainer scripts run as root. Nothing else
-  on the list installs or starts what root runs.
-- Installing by name a package that is not installed yet marks it
+- Check a command with `sudo -n -l COMMAND` as the agent: it prints the
+  command if it would be allowed and runs nothing. The template's header
+  lists what to probe. The live file also has an offline test (it parses,
+  and holds exactly the expected entries), which is not published.
+- Installing by name, now the owner's job, has a side effect. Installing
+  by name a package that is not installed yet marks it
   manual, and autoremove leaves manual packages alone: when you request a
   package, apt marks it manually installed and what it pulls in as
   automatic (apt-mark(8), apt 2.8.4, read 2026-12-03). Here a run that
@@ -131,48 +182,127 @@ generalised from the live one. Its shape:
   kernel, the new packages come in through the upgraded metapackages and
   are marked automatic; the two diffs show whether they did.
 
-**The first version of this file was wrong four ways**, and a cold review
-of this page found it by reading the regular expressions, not the
-comments; each was confirmed with `sudo -n -l` on the installed copy. A
-`systemctl` rule that allowed leading options let `-p status restart ssh`
-through, since `-p` takes an argument and the next word became the verb.
-The package-name class allowed a trailing `-`, which is apt's remove
-syntax, so `install openssh-server-` would have removed sshd. `journalctl`
-and `dmesg` with free arguments can empty the logs; `ss -K` closes
-sockets, SSH and Tailscale included.
-
-**The corrected forms were wrong three more ways**, found before any host
-ran them by matching each spec with the C library's `regcomp`, the engine
-sudo uses, against the arguments joined by single spaces, as sudo joins
-them. An empty argument (`journalctl -u ssh "" --vacuum-time=1s`) leaves a
-double space, and a free-argument class that began `[^-]` matched the
-second space; that sudo keeps the double space was measured with
-`sudo -n -l`. `ss -D FILE` writes a file as root. A package version could
-still end in `-`. The file in `host/` has these fixed too, and drops
-dmesg's `-H`, which starts a pager. Both of this setup's hosts have run
-the corrected forms since 2026-10-26: installed by the owner from a root
-shell held open, then probed from a second login with `sudo -n -l`, every
-form meant to be refused refused and every read form listed. Write the
-probes you mean to refuse into the install steps and run them after every
-install.
+**Before this the list was regular expressions**, and two of its failures
+still matter wherever a pattern is used. The first version was wrong four
+ways, found by a cold review of this page that read the expressions, not
+the comments, and each confirmed with `sudo -n -l` on the installed copy:
+`systemctl -p status restart ssh` passed, `journalctl` and `dmesg` with
+free arguments could empty the logs, `ss -K` closes sockets, and a package
+name could end in `-`, apt's remove syntax, so `install openssh-server-`
+would have removed sshd. The corrected forms were wrong again, found before
+any host ran them by matching each with the C library's `regcomp`, the
+engine sudo uses. An empty argument (`journalctl -u ssh ""
+--vacuum-time=1s`) leaves a double space in the joined arguments, and a
+free-argument class that began `[^-]` matched the second space; that sudo
+keeps the double space was measured with `sudo -n -l`. A package version
+could still end in `-`. (`ss -D FILE`, which writes a file as root, was the
+third.) Write the probes you mean to refuse into the install steps and run
+them after every install.
 
 **Installing it is the one lockout point.** A parse error in any file
 under `/etc/sudoers.d` makes sudo refuse every invocation; root has no
 password on Ubuntu by default; nobody sits at the box. Measured here: two
 files that both define an alias of the same name (`BOX_READ` in each) do
 not parse, `visudo -cf` on the new file alone passes, and the tree then
-refuses. So:
+refuses. An empty file passes `visudo -cf` too: here one was installed over
+the allowlist on 2026-12-28 and the agent had no sudo rules until the owner
+reinstalled ([incidents](incidents.md)). So:
 
-1. Name the aliases apart from any existing file's, and check the pair
-   together: `cat old new | visudo -cf -`.
-2. Install the new file **beside** the old one, never over it:
-   `install -m 0440 -o root -g root new /etc/sudoers.d/90-agent-allowlist`,
-   then `visudo -c`.
-3. Hold the root shell open in its own window. From a second login prove:
+1. Take the file from the repository's source, never from a fetch. As
+   root, copy it to `/root`, compare its sha256 **and byte count** with the
+   source's, print it, and install from that copy. Reading the print is the
+   check; the hash only shows the copy is the file named. The agent can
+   write the directory it came from, and cannot write `/root`.
+2. Run the block below as root, whole. HOST is the machine's name, to
+   replace. It checks the new file together with `/etc/sudoers` (its include
+   lines removed, so that an alias defined there counts too) and every other
+   file under `/etc/sudoers.d`, and the check, the install and the last
+   `visudo -c` are one `&&` chain, so a file that fails the check is not
+   installed. It serves both cases. **A first install** goes **beside** an
+   earlier file, never over it: the two must name their aliases apart, or
+   the check stops the block. **An update** of the installed copy goes
+   **over** it: beside it the two would not parse, so the block leaves that
+   copy out of the check and first saves it in `/root` under a dated name,
+   which it prints. A later run saves under a new name and leaves that one
+   alone. The name `90-agent-allowlist` must therefore be free, or hold an
+   earlier copy of this file. A fresh host with no earlier file runs the same
+   block. A backup file that sudo would skip is checked too; move it out if
+   it stops the block. One limit: a new file that holds only comments passes
+   every check, and reading the printed copy (step 1) is what catches it.
+   This block has run against scratch copies only (visudo 1.9.15p5; the
+   root test, `install` and the last `visudo -c` stood in for), not as root
+   on a host.
+
+   ```sh
+   if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+     new=/root/90-agent-allowlist
+     dest=/etc/sudoers.d/90-agent-allowlist
+     main=/etc/sudoers
+     bak=$new.before-$(date -u +%Y%m%dT%H%M%SZ)
+     ok=yes; others=(); t=
+     [ -f "$main" ] && [ -r "$main" ] || { echo "cannot read $main"; ok=no; }
+     [ -d /etc/sudoers.d ] && [ -r /etc/sudoers.d ] || ok=no
+     for f in /etc/sudoers.d/*; do
+       [ -e "$f" ] || [ -L "$f" ] || continue
+       [ "$f" = "$dest" ] && continue
+       if [ -f "$f" ] && [ -r "$f" ]; then others+=("$f"); else echo "cannot read $f"; ok=no; fi
+     done
+     [ "$ok" = yes ] && test -s "$new" && t=$(mktemp) &&
+       { awk '!/^[[:space:]]*[#@]include(dir)?[[:space:]]/' "$main" &&
+         awk 1 "${others[@]}" "$new"; } > "$t" &&
+       visudo -cf "$t" &&
+       { [ ! -e "$dest" ] || { [ ! -e "$bak" ] && cp -p "$dest" "$bak" &&
+           echo "earlier copy saved as $bak"; }; } &&
+       install -m 0440 -o root -g root "$new" "$dest" &&
+       visudo -c || echo "FAILED: keep this shell open and read the lines above"
+     rm -f "$t"
+   else
+     echo "WRONG HOST or not root: $(hostname), nothing run"
+   fi
+   ```
+
+   Do not feed the check from a `cat` pipe: a file `cat` cannot read drops
+   out of the input and the check still passes (`cat` of a missing file
+   piped into `visudo -cf -` printed `stdin: parsed OK` and exited 0).
+3. The undo is kept apart from the install: pasted together here on
+   2026-12-26, an undo line restored the old file straight after the
+   install. Paste one of these only to take an install back, in the root
+   shell that is still open. Every block for root goes inside a host check
+   ([below](#root-runs-no-agent-owned-file-unattended)).
+
+   After a **first install** (the block printed no saved name), remove the
+   file:
+
+   ```sh
+   if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+     rm /etc/sudoers.d/90-agent-allowlist && visudo -c ||
+       echo "FAILED: keep this shell open and read the lines above"
+   else
+     echo "WRONG HOST or not root: $(hostname), nothing run"
+   fi
+   ```
+
+   After an **update**, install the saved copy over it. BACKUP is the whole
+   name the install block printed:
+
+   ```sh
+   if [ "$(hostname)" = HOST ] && [ "$(id -u)" = 0 ]; then
+     old=BACKUP
+     test -s "$old" &&
+       install -m 0440 -o root -g root "$old" /etc/sudoers.d/90-agent-allowlist &&
+       visudo -c || echo "FAILED: keep this shell open and read the lines above"
+   else
+     echo "WRONG HOST or not root: $(hostname), nothing run"
+   fi
+   ```
+4. Hold the root shell open in its own window until a second login has
+   proven sudo. From that login prove:
    `sudo -v` as the operator asks for and takes the password; as the
    agent, `sudo -n -l` prints the allowlisted forms, `sudo -n /usr/bin/id`
    is refused, and so is each probe the file's header names.
-4. Only then remove the old file, and `visudo -c` again.
+5. After a first install beside an earlier file, only then remove that
+   file, `/etc/sudoers.d/EXISTING` (EXISTING is its name, to replace), and
+   run `visudo -c` again.
 
 Know your second way to root before sudo breaks, and test it. Here it is
 recovery mode at the machine's screen, chosen on 2026-11-09 and not yet
@@ -201,9 +331,11 @@ That is a deliberate exception, and it has a condition: the operator reads
 it, or diffs it against the commit that was reviewed, before running it.
 
 A block of commands the agent writes for the operator to paste goes
-whole inside a host check: `if [ "$(hostname)" = <host> ]; then ...;
-else echo "WRONG HOST: $(hostname), nothing run"; fi`. A check of the
-form `[ "$(hostname)" = <host> ] && id -un` gates only `id -un`, and here
+whole inside a host check: `if [ "$(hostname)" = HOST ]; then ...;
+else echo "WRONG HOST: $(hostname), nothing run"; fi`, with HOST the
+machine's name; a block for root also tests `[ "$(id -u)" = 0 ]`, as the
+install block above does. A check of the
+form `[ "$(hostname)" = HOST ] && id -un` gates only `id -un`, and here
 blocks pasted on the wrong machine ran on past it
 ([incidents](incidents.md)). One block per decision: what the operator
 must read before going on ends it.
@@ -245,7 +377,7 @@ place, with the old tree left untouched until every proof passed:
 **The proofs before retiring the old copy**, each run, not assumed: the
 operator's own logins over LAN and tailnet and `sudo -v`; the agent's
 `sudo -n -l` and a refused `sudo -n id`; each deploy key with
-`ssh -o BatchMode=yes <host> true`; the git token with `curl` against the
+`ssh -o BatchMode=yes TARGET true`; the git token with `curl` against the
 repository's API URL before any `git` command (the `store` helper erases
 the file on a failed auth), then a dry-run push; every venv's selftest; a
 browser launch; the worktree listing; the Remote Control bridge in the

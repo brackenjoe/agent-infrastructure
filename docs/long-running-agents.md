@@ -51,7 +51,9 @@ is the session that launches runs and keeps the ledger.
    ran on whatever model was serving the session at that moment, which
    had become a fallback. Pin the model on every agent that matters. A
    pin does not stop a safety fallback, so read which model each agent
-   really ran on (rule 25). A session that has fallen back stays there until you
+   really ran on (rule 25). Pin the model id, not an alias: in that job
+   the Agent tool's `opus` alias gave Opus 5.5 when 5.6 had been asked
+   for. A session that has fallen back stays there until you
    run `/model`.
 5. **Get the owner's answers at launch, once.** A long job fails on the
    question nobody is awake to answer. Before the first agent, ask for
@@ -84,7 +86,12 @@ is the session that launches runs and keeps the ledger.
    `builder`, whose file says never to commit: say so in the brief, for
    that worktree only, or have the orchestrator commit. One more agent
    joins the commits in order and runs the whole suite. A different one
-   reviews the result.
+   reviews the result. A job that keeps its work on a branch off `main`
+   cannot use `isolation: worktree`, which starts from the remote's
+   default branch: the orchestrator cuts each builder's worktree from the
+   job's branch by hand (`git worktree add -b NAME
+   .claude/worktrees/NAME BRANCH`) and names it in the brief (practice
+   from another job, 2026-12-23 and 24).
 9. **No agent does anything that can prompt.** One agent's action
    waited over six hours for an approval while the owner slept. The
    owner allows the tools the agents need before the run starts, and
@@ -109,7 +116,11 @@ is the session that launches runs and keeps the ledger.
    worktrees; the orchestrator pushes between batches, to a private
    remote. A public push still waits for the owner. With the Workflow
    tool the session is notified when a run ends; elsewhere, run one
-   batch per foreground call.
+   batch per foreground call, where there is one. On 2.1.358 a
+   subagent's Agent tool in an interactive session has no
+   `run_in_background` field (seen 2026-12-26): its spawn returns at
+   once and the report arrives later as a message that wakes it, so an
+   agent that spawns waits for every report before it hands back.
 10. **Keep a ledger on disk, and let the owner set the pace.** One row
     per item: status, commit, the decision taken, what was not tried. It
     is committed after each batch. It survives a full context and a

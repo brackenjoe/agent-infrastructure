@@ -7,6 +7,7 @@
         [ID=TRANSCRIPT]... [--force]
     python3 -I tools/security-audit-finish.py findings OUT
     python3 -I tools/security-audit-finish.py derive OUT
+    python3 -I tools/security-audit-finish.py evidence OUT
     python3 -I tools/security-audit-finish.py consolidate OUT
         [--map MAP.json] [--force]
 
@@ -41,6 +42,25 @@ OUT/NEEDS-VALIDATION.md (needs_validation records) from OUT/findings.json,
 with the who-line from candidates.json and record-verifiers.json. The run
 date is the date inside run-metadata.json's run_id, else today (UTC); the
 profile and part come from run-metadata.json when present.
+
+evidence: a mechanical check of the confirmed verdicts, to run after the
+parent has promoted the verifiers' artifacts and before anyone reads the
+records. It reads them as findings does (candidates.json, the verifier's
+result.json, a Phase 5 replacement) plus run-metadata.json, whose
+sandbox_available must be true or false; it writes nothing. A record whose
+verdict is confirmed is flagged for
+  a  no run behind it: sandbox_available is false (nothing can be confirmed
+     then), or neither the verifier's nor its Phase 5 agent's
+     OUT/agents/<id>/artifacts/ holds a non-empty regular file. The record
+     schema has no method or artifact field, so what a run did is not checked;
+  b  a hedge word (HEDGES) and no line that looks like captured output
+     (OUTPUT_PREFIXES), and none of those files named in the text as
+     artifacts/<name> or given as an evidence[].file;
+  c  sandbox runs only: no line starting CONTROL_PREFIX.
+The evidence text is evidence[].description, execution.observed_result and
+execution.instructions[], split into lines; other fields are not read. One
+line per flagged record, then "evidence: N confirmed, K flagged". Exit 0 none
+flagged, 3 any flagged, 2 missing or invalid input.
 
 consolidate: the step after the hunters hand back. Reads OUT/coverage-ledger.json
 (a list of units). The hunters are the distinct agent_id values of the units
@@ -122,7 +142,8 @@ merged pairs, the hardening count, units by status, a "STILL IN PROGRESS"
 line per unit left in_progress (a warning, exit stays 0), and the reminder to
 run tools/security-audit-run.sh validate OUT.
 
-Exit 0 done, 1 missing or invalid input or a refusal, 2 usage.
+Exit 0 done, 1 missing or invalid input or a refusal, 2 usage. evidence differs:
+2 is also missing or invalid input, and 3 is a flagged verdict.
 Standard library only.
 """
 
@@ -141,8 +162,24 @@ USAGE = ("usage: security-audit-finish.py handback OUT ID=TRANSCRIPT "
          "[ID=TRANSCRIPT]... [--force]\n"
          "       security-audit-finish.py findings OUT\n"
          "       security-audit-finish.py derive OUT\n"
+         "       security-audit-finish.py evidence OUT\n"
          "       security-audit-finish.py consolidate OUT [--map MAP.json] [--force]")
-MODES = ("handback", "findings", "derive", "consolidate")
+MODES = ("handback", "findings", "derive", "evidence", "consolidate")
+
+# The three rules, by the letter evidence prints.
+RULE_NO_RUN = "a"  # no sandbox, or no promoted artifact behind a confirmed verdict
+RULE_HEDGED = "b"  # a hedge word and nothing that looks like captured output
+RULE_NO_CONTROL = "c"  # sandbox run with no control line
+# Rule b: words that mark reasoning rather than observation, matched whole.
+HEDGES = ("should", "probably", "likely", "presumably", "would", "appears to",
+          "seems to", "I expect", "in theory")
+HEDGE = re.compile(r"\b(?:" + "|".join(h.replace(" ", r"\s+") for h in HEDGES) + r")\b",
+                   re.IGNORECASE)
+# Rule b: a line starting with one of these is captured output (prompt or fence).
+OUTPUT_PREFIXES = ("$ ", ">>> ", "```")
+# Rule c: how the verifier brief has the control run labelled.
+CONTROL_PREFIX = "control:"
+FLAGGED = 3  # evidence's exit code when any confirmed verdict is flagged
 
 
 class Fail(Exception):
@@ -328,14 +365,16 @@ def fix_evidence(out, rec, verifier):
     return fixes
 
 
-def cmd_findings(out):
+def verdict_records(out):
+    """(fingerprint, verifier, Phase 5 id or None, "<id> <decision>" or None,
+    record) per candidate in fingerprint order, Phase 5 replacements applied.
+    A None decision means no Phase 5 result."""
     cands = load_object(out / "candidates.json", "fingerprint -> candidate")
     rv_path = out / "record-verifiers.json"
     rv = load_object(rv_path, "fingerprint -> agent id") if rv_path.exists() else {}
     for fp in rv:
         if fp not in cands:
             raise Fail(f"record-verifiers.json maps {fp}, which is not in candidates.json")
-    records, decisions, missing, fixes = [], {}, [], 0
     for fp in sorted(cands):
         c = cands[fp]
         v = c.get("verifier") if isinstance(c, dict) else None
@@ -349,14 +388,13 @@ def cmd_findings(out):
                        f"{rec.get('fingerprint')!r} is not {fp!r}")
         pid = rv.get(fp)
         p5 = None
+        decision = None
         if pid is not None:
             check_agent_id(pid, f"record-verifiers.json[{fp}]")
             p5path = out / "agents" / pid / "result.json"
             if p5path.exists():
                 p5 = load_object(p5path, "Phase 5 result")
-        if p5 is None:
-            missing.append(fp)
-        else:
+        if p5 is not None:
             d = p5.get("decision")
             if d == "verified":
                 if p5.get("fingerprint", fp) != fp:
@@ -372,7 +410,17 @@ def cmd_findings(out):
                 rec = new
             else:
                 raise Fail(f"{pid}: unknown Phase 5 decision {d!r}")
-            decisions[fp] = f"{pid} {d}"
+            decision = f"{pid} {d}"
+        yield fp, v, pid if decision else None, decision, rec
+
+
+def cmd_findings(out):
+    records, decisions, missing, fixes = [], {}, [], 0
+    for fp, v, _, decision, rec in verdict_records(out):
+        if decision is None:
+            missing.append(fp)
+        else:
+            decisions[fp] = decision
         fixes += len(fix_evidence(out, rec, v))
         records.append(rec)
     write_json(out / "findings.json", records)
@@ -476,6 +524,71 @@ def cmd_derive(out):
     (out / "FINDINGS-DETAIL.md").write_text("\n".join(d), encoding="utf-8")
     (out / "NEEDS-VALIDATION.md").write_text("\n".join(n), encoding="utf-8")
     print(f"wrote {out / 'FINDINGS-DETAIL.md'} and {out / 'NEEDS-VALIDATION.md'}")
+
+
+# --------------------------------------------------------------- evidence
+
+def artifact_names(out, agents):
+    """Names of the non-empty regular files in the agents' artifacts/."""
+    names = set()
+    for a in agents:
+        d = out / "agents" / a / "artifacts"
+        if not d.is_dir() or d.is_symlink():
+            continue
+        for p in d.rglob("*"):
+            if p.is_file() and not p.is_symlink() and p.stat().st_size:
+                names.add(p.relative_to(d).as_posix())
+    return names
+
+
+def evidence_lines(fp, rec):
+    ev = rec.get("evidence")
+    ex = rec.get("execution") or {}
+    ins = (ex.get("instructions") or []) if isinstance(ex, dict) else None
+    if (not isinstance(ev, list) or not all(isinstance(e, dict) for e in ev)
+            or not isinstance(ins, list)):
+        raise Fail(f"record {fp}: evidence or execution is mistyped")
+    texts = [e.get("description") for e in ev] + [ex.get("observed_result")] + ins
+    return [ln.strip() for t in texts if isinstance(t, str) for ln in t.splitlines()]
+
+
+def cites_artifact(rec, agents, names):
+    """Whether an evidence entry's file is one of those artifacts, by bare name
+    (what findings rewrites) or by its agents/<id>/artifacts/ path."""
+    paths = set(names) | {f"agents/{a}/artifacts/{n}" for a in agents for n in names}
+    return any(isinstance(e.get("file"), str) and e["file"] in paths for e in rec["evidence"])
+
+
+def cmd_evidence(out):
+    sandbox = load_object(out / "run-metadata.json", "run metadata").get("sandbox_available")
+    if not isinstance(sandbox, bool):
+        raise Fail("run-metadata.json: 'sandbox_available' must be true or false")
+    confirmed, flagged = 0, []
+    for fp, v, pid, _, rec in verdict_records(out):
+        if rec.get("verdict") != "confirmed":
+            continue
+        confirmed += 1
+        agents = [v] + ([pid] if pid else [])
+        arts = artifact_names(out, agents)
+        lines = evidence_lines(fp, rec)
+        text = "\n".join(lines)
+        letters, note = [], ""
+        if not sandbox or not arts:
+            letters.append(RULE_NO_RUN)
+        hedge = HEDGE.search(text)
+        if (hedge and not any(ln.startswith(OUTPUT_PREFIXES) for ln in lines)
+                and not any(f"artifacts/{n}" in text for n in arts)
+                and not cites_artifact(rec, agents, arts)):
+            letters.append(RULE_HEDGED)
+            note = f" (hedge: {' '.join(hedge.group(0).split())})"
+        if sandbox and not any(ln.lower().startswith(CONTROL_PREFIX) for ln in lines):
+            letters.append(RULE_NO_CONTROL)
+        if letters:
+            flagged.append(f"{fp} ({v}): {','.join(letters)}{note}")
+    for line in flagged:
+        print(line)
+    print(f"evidence: {confirmed} confirmed, {len(flagged)} flagged")
+    return FLAGGED if flagged else 0
 
 
 # ------------------------------------------------------------ consolidate
@@ -821,13 +934,15 @@ def main(argv):
             cmd_handback(out, pos[2:], force)
         elif mode == "consolidate":
             cmd_consolidate(out, map_path, force)
+        elif mode == "evidence":
+            return cmd_evidence(out)
         elif mode == "findings":
             cmd_findings(out)
         else:
             cmd_derive(out)
     except Fail as e:
         print(f"security-audit-finish: {e}", file=sys.stderr)
-        return 1
+        return 2 if mode == "evidence" else 1
     return 0
 
 

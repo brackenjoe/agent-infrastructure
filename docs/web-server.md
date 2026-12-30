@@ -21,6 +21,7 @@ Run `cloudflared tunnel ingress validate`, then `systemctl restart cloudflared` 
 - Cloudflare rolled over its package signing key on 30 October 2025. A machine that still holds the old key stops getting updates: RPM systems and Debian Trixie at once, others once the old key is removed, which the notice dates 30 April 2026 and still words as future. Download `cloudflare-main.gpg` again to fix it (the pkg.cloudflare.com notice, read from its source on 2026-12-17).
 - Check which login methods your Access organization has. Here one-time PIN was off, so only the account owner could sign in, and the owner could not tell. Organizations created since 2026-06-18 start with the Cloudflare identity provider, which admits only members of your Cloudflare account ([changelog](https://developers.cloudflare.com/changelog/post/2026-06-18-cloudflare-idp-default/)). Test from an address with no Cloudflare account.
 - Removing someone from the policy does not end their session. Revoke their tokens too.
+- An HSTS header your app sends does not reach the Access redirect, which Cloudflare answers before the app sees the request. Turn HSTS on in the zone (SSL/TLS, Edge Certificates). Measured 2026-12-28 with no cookie: the 302 to the login carried no `strict-transport-security` before the zone setting and did after it. Cloudflare's docs do not say the setting covers that redirect.
 
 Have each app verify the signed `Cf-Access-Jwt-Assertion` against the application's audience, refuse everything if the audience is unset, and ignore the email header.
 
@@ -54,6 +55,12 @@ curl -s -o /dev/null -w '%{http_code}\n' https://app.example.com/             # 
 ```
 
 Copy code, never the local venv: its shebangs point at paths absent on the target. Write the env file only if missing, tested with `sudo test`: a plain `[ -f ]` cannot see into the `0750` directory and overwrites your config every run. The real scripts also run the app's selftest on the server. A 403 on loopback is correct, since the request carries no Access token; a 200 means verification is off.
+
+Three things a deploy here got wrong or nearly did (fixed 2026-12-28):
+
+- **Root creates nothing inside a directory the service user owns.** Have root set the owner of the service user's top data directory only, under a root-owned parent, and let the app make what is inside. `install -d` follows a symlink, so one planted by that user hands root's `-o` or `-m` to the target (in a scratch test, `install -d -m 0750` on a symlink changed the target's mode).
+- **Check the host's sudo rules before copying.** When a change narrows them, a host still on the old file should stop the deploy at the start. One script here asks with `sudo -n -l <command>` first; run against a host with the old rules, it refused before copying anything and did not restart the service.
+- **A selftest run as the service user makes its own directory** inside the one it is given and deletes only that. Ours deleted what it was given, the service user's files in `/tmp` among it.
 
 - A backgrounded process over SSH holds the session open. Use `systemd-run --unit=<name>`.
 

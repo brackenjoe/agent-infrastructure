@@ -19,10 +19,10 @@ Python 3.12.
 |---|---|
 | `security-audit-sandbox.sh` | Runs one command under bubblewrap inside a `systemd-run --user --scope`: no network but an isolated `lo`, a cleared environment, the target, an optional venv and the agent's scratch directory read-only, the host's `/usr` and a short list of `/etc` files read-only, one size-capped tmpfs as the only writable place, not kept. The scope caps memory (no swap), CPU, tasks and wall clock; `prlimit` caps file size; stdout and stderr are each capped. `selfcheck` runs each of 24 controls: the containment ones with an attempt that must be refused, the rest (start, exit status, loopback, environment with a canary that must be absent) with a run that must succeed, and an unrunnable command must exit 125. |
 | `security-audit-promote.py` | Copies a file from an agent's scratch to its kept `artifacts/`: retained directory descriptors, no-follow walks, `fstat` before and after, exclusive creation; refuses symlinks, hard links, FIFOs, sockets, devices, changing or oversized files, any name that is not on the run's list, and always the names Claude Code, git or Python act on, such as `CLAUDE.md`, `.gitignore` and `conftest.py`. Standard library only. `selfcheck` plants each refused kind it can make without root and checks the device case against `/dev/null`. It is the promotion step the briefs name; nothing stops an agent with a shell copying into `artifacts/` another way. |
-| `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. `check` and `land` refuse an artifact whose name is not on the run's list. |
+| `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. `check` and `land` refuse an artifact whose name is not on the run's list. `check` takes 40-hex and 64-hex commit ids, so a SHA-256 target repository works. |
 | `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), the guard, git, jq, node and python3. |
-| `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. |
-| `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. |
+| `security-audit-briefs.py` | Builds each agent's brief from the skill's method files and the run's metadata. In a sandboxed run every verifier brief requires a control: the harness run once more on a case that must not show the defect. The verifier records it in an evidence entry that starts `control:`. If the control shows it too, the verdict is at most `needs_validation`. The `sweep` role, run after `security-audit-finish.py findings`, writes one brief per confirmed finding, asking for other sites with the same root cause. `consolidate` does not read a sweep's result: the parent adds its candidates to `candidates.json` by hand. An optional `OUT/precedents.md`, the owner's settled rulings for the target (at most 8 KiB), is quoted as data in hunter, verifier, critic and sweep briefs. |
+| `security-audit-finish.py` | The parent's finishing steps: agent results, the consolidation of the hunters' results into the coverage ledger and `candidates.json` (once per run; it refuses a ledger already consolidated), `findings.json`, the derived reports. Its `evidence` step, run after the artifacts are promoted and before the verdicts are read, writes nothing. It flags a `confirmed` verdict that has no sandbox or no promoted artifact behind it, that hedges ("should", "probably") with no captured output or artifact cited, or, on a sandboxed run, has no `control:` line. It exits 3 when it flags one. It checks text, not what ran. |
 | `test-security-audit-finish.sh` | Offline test of the finish script, mostly its `consolidate` step, in a temp directory. Needs python3 only. |
 | [`claude-hooks/audit-agent-guard.py`](../tools/claude-hooks/audit-agent-guard.py) | Holds audit agents to their brief: read-only commands, reads in an audit run's target and output, writes under an agent's `scratch/`, the target's code only through the sandbox. A Claude Code PreToolUse hook ([wiring](#the-guard)). With `--scan OUT` it judges a finished run's transcripts by the same rules, and there also holds each agent to its own run and its own scratch; `security-audit-run.sh check` calls that and fails without it. Python 3 standard library only. |
 | `test-audit-agent-guard.sh` | Offline test of the guard: the hook's decisions and the transcript scan. |
@@ -201,9 +201,13 @@ It reads the text of a command and catches a model's mistakes. It does not
 stop an agent that means to get round it, and its header lists the known
 gaps.
 
+One harmless call can cost a landing. An agent that ran
+`security-audit-sandbox.sh` with no arguments, which only prints its
+usage, made `check` fail and so blocked `land`. There is no override.
+
 ## What repeated runs taught
 
-From re-audits here between 2026-11-21 and 2026-12-19. The skill's
+From re-audits here between 2026-11-21 and 2026-12-28. The skill's
 method has a parent agent spawn reconnaissance agents, then hunters that
 look for defects, verifiers that reproduce each one, and a critic;
 `land` copies a finished run's records into the repository.
@@ -254,6 +258,12 @@ look for defects, verifiers that reproduce each one, and a critic;
 - **`git archive` applies end-of-line attributes,** and the check that the
   target's files match their commit then fails. `* -text` in the target's
   `.git/info/attributes` before setup avoids it; remove it after teardown.
+- **Run a control.** A harness that also fires on the safe variant has
+  found the call, not the fault. Cap that verdict at `needs_validation`.
+- **Sweep each confirmed root cause.** In one run the sweep found the
+  top finding. Four reconnaissance agents and five hunters had read the
+  parser that held it and missed it. The sweep brief split the confirmed root cause
+  into its contributors and asked for each one elsewhere.
 - **A budget of 10 covers one unit:** four reconnaissance agents, one
   hunter, two verifiers and one critic, with two in reserve.
 
