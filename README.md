@@ -276,6 +276,8 @@ guide is written for Claude Code. If you use Codex and something here is
 wrong or missing for it, a correction is welcome
 ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
+- [Codex starter](starter-codex/): a project file to fill in and a trial task
+
 ## The rules, and what enforces them
 
 Most rules are instructions the model is trusted to follow. These are
@@ -537,7 +539,7 @@ beats a lower `false` was measured on 2.1.351 only.
 - `CONTRIBUTING.md`, `SECURITY.md`: how to contribute; how to report a
   security problem
 - `LICENSE`, `LICENSE-CODE`: CC BY 4.0 for text, MIT for code
-  (`starter/LICENSE`: MIT-0)
+  (`starter/LICENSE` and `starter-codex/LICENSE` are MIT-0)
 
 The scripts in `tools/` and the hardening pair in `host/` are copied
 unedited from the maintainer's live repo at each publish. Nothing else of
@@ -553,9 +555,10 @@ Corrections and questions are welcome as issues; changes as pull requests.
 questions go in Discussions, and security problems to
 [SECURITY.md](SECURITY.md), not an issue.
 
-Code is [MIT](LICENSE-CODE): `tools/` and `host/`. `starter/` is
-[MIT-0](starter/LICENSE): copy it into your own repository with no notice
-owed. Everything else, the prose and the agent and rule files included,
+Code is [MIT](LICENSE-CODE): `tools/` and `host/`. Both
+[`starter/`](starter/LICENSE) and [`starter-codex/`](starter-codex/LICENSE)
+use MIT-0. Copy either into your own repository with no notice owed.
+Everything else, the prose and the agent and rule files included,
 is [CC BY 4.0](LICENSE). Joe Fernandez, 2026. The licence is by repository,
 not by file: this guide's code is small and meant to be copied, so it is
 MIT; a tool that stands on its own is published in its own repository

@@ -1,0 +1,24 @@
+# Working in this project
+
+[What the project does and who uses it.]
+
+## Scope
+
+Work in [paths]. Leave [generated or unrelated paths] alone.
+Keep existing edits intact. Ask before [actions that need approval].
+
+## Check the result
+
+From [directory], run [command, or "no automated check yet"].
+Confirm [observable result] with [one example].
+Also try [a case that should fail or stay unchanged].
+
+Read the final diff. Check new files and look for unrelated edits.
+If you delegate, give the worker the allowed paths and expected result.
+Rerun its checks on the revision you report.
+
+## Hand back
+
+Say what changed. Give each command and result. Separate failures
+already present from new failures. List skipped checks and why.
+End with anything the next reviewer still needs to verify.

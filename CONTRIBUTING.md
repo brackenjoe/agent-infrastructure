@@ -31,5 +31,5 @@ are the ones that make it more correct or easier to copy.
   credentials. The pull request check runs the same scanner.
 - The prose style is short declarative sentences.
 - Contributions are accepted under the licence of the file you change:
-  MIT for `tools/` and `host/`, MIT-0 for `starter/`, CC BY 4.0 for
-  everything else.
+  MIT for `tools/` and `host/`, MIT-0 for `starter/` and `starter-codex/`,
+  CC BY 4.0 for everything else.
