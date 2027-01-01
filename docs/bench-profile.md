@@ -18,6 +18,11 @@ check (the real `claude`, started as the listener starts it) passed on the
 branch's last code commit. After it, the owner's test at the bench, about
 25 minutes in the first live conversation, passed.
 
+**Added 2026-12-31:** [After the switch](#after-the-switch) covers what
+the next two days brought: the login moved out of the jail, records read
+from a repository that collaborators can change, two more audits, and a
+test suite that had been reaching the live bench. All of it is live.
+
 ## What it is, and why it was narrowed
 
 lab-partner had been a full work session: its own clone of the
@@ -43,9 +48,10 @@ session in that project folds the note in.
 
 | What | How |
 |---|---|
-| What it reads | An export of the committed files of two listed projects, made before each conversation, plain files only. No links, instruction files or audit folders, and no nested repository but one the list names. No git inside. Three firmware source trees, the log tools and one aircraft's flight logs, read-only. The export is not the whole list: it also sees the system's `/usr` and `/etc` read-only, files pulled earlier, its snapshots and its own transcripts |
+| What it reads | An export of the committed files of two listed projects, and of a listed part of one repository shared with collaborators, at the commit the owner last accepted. Made before each conversation, plain files only. No links, instruction files or audit folders, and no nested repository but one the list names. No git inside. Three firmware source trees, the log tools and one aircraft's flight logs, read-only. The export is not the whole list: it also sees the system's `/usr` and `/etc` read-only, files pulled earlier, its snapshots and its own transcripts |
 | What it writes | A closed list: one working folder that stays between conversations, two folders for what it puts on the screen, its own transcripts, an SD card after an approval, and private temporary places. The root file system is made read-only last, so a place nobody named is not writable |
 | Its instructions | One short file of its own, not the repository's `CLAUDE.md`. Its tools from the CLI are a fixed list, so a tool a CLI update adds is not its own until someone says so |
+| Its login | Not in the jail. A relay outside adds the credential to its model calls. The jail holds a placeholder and the relay's address on its own loopback |
 | Saving | A plain file goes to the listener over its control socket, the one it takes requests on. The listener, outside the jail, checks it and commits it |
 | Its bench tools | A tool server, a small program inside the jail, passes its requests to the listener |
 | Locking | A voice command or a key on the deck, a panel of hardware buttons at the bench, locks the bench. Locked, it takes no requests and approves nothing until the PIN, a short code, is entered on the deck |
@@ -265,7 +271,7 @@ audit).
 | **A child of the jailed program could open its outside-facing streams through `/proc`,** forge a protocol line and write into a log outside. The streams reached were the test rig's; the listener started the real CLI on pipes of the same shape | agents in the test VM: 1 read the error file, 2 got across | the CLI's three streams are socket pairs, which `/proc` cannot reopen; `pidfd_getfd`, `kcmp` and `name_to_handle_at` are refused | a VM case where a child tries the known routes to the streams (descriptors through `/proc`, the descriptor-copying system call, `/dev/stdout` and `stderr`), against a stand-in CLI; and once on the real CLI, by the CLI check |
 | **The control socket's parent directory could be renamed.** Measured on the commit before the fix, in the test VM, with the tool server started by the test case and no CLI: a listener placed inside the jail received the tool server's connections, and the tool server took its answer to a permission prompt as "allow" | the read (that it was the read is inferred: no agent reported it, and it was fixed between agents 1 and 2) | the socket lies under the read-only root, and the tool server's path to it is a constant | a VM case: every part of the path refuses rename, removal and cover, and a fake listener gets no connection. After the fix the case holds |
 | **A title shaped like a token was saved.** The scan covered the body | a blind agent (1) | the title as given is scanned | a VM case with a sibling save that must succeed |
-| **A request on the deck could be withdrawn** so that the one queued behind it, a parameter write, appeared under the same key. The guard was 0.4 s from the new prompt. Nothing said the first had gone | the audit (needs validation: whether a press lands that late is human timing). Agents 1, 2, 4, 6 and 7 tried withdrawals or swaps and got no press onto a new request | a notice on screen and aloud; both keys read WAIT for 3 s, less if the bench locks; what was queued is dropped, not asked. A request that arrives during the notice is asked afterwards and needs its own press. A window just before a press stays open (below the tables) | a VM script with the real queue: no press during the notice approves, a later request needs its own |
+| **A request on the deck could be withdrawn** so that the one queued behind it, a parameter write, appeared under the same key. The guard was 0.4 s from the new prompt. Nothing said the first had gone | the audit (needs validation: whether a press lands that late is human timing). Agents 1, 2, 4, 6 and 7 tried withdrawals or swaps and got no press onto a new request | a notice on screen and aloud; both keys read WAIT for 3 s, less if the bench locks; what was queued is dropped, not asked. A request that arrives during the notice is asked afterwards and needs its own press. A window just before a press stayed open until agent 7's last note was ruled on (below the tables) | a VM script with the real queue: no press during the notice approves, a later request needs its own |
 | **A background task's result could end the owner's turn,** as if it were the answer to what he had said | the records read do not say which | every message carries an id, and the answer is the one the CLI names that id on (read in the Agent SDK reference, measured on 2.1.358). Turns of the CLI's own are not spoken, but only while the CLI returns message ids; without them the listener falls back to speaking texts as they come | a VM case with a stand-in CLI; the real CLI check with a background task beside a message |
 | **User namespaces** could be made inside, giving nothing outside in these runs | agents in the test VM (2, 3 and 5) | no process in a sandbox makes or enters a namespace | a VM case with raw system calls; ordinary threads and subprocesses still work |
 
@@ -301,22 +307,17 @@ was older than the bench profile and came from the audit.
 VM cases for what a save may say and for whose a parameter file is, and
 the selftests, hold these.
 
-Noted from agent 7 and not yet fixed: a tab inside a quoted table cell is
-stored, a very long word is cut mid-word, a value is shown at full float
-precision, and loopback and private addresses are sent to the deck for
-approval, not refused outright. Also noted: the "no such file" answer for a
-parameter file tells whether a given file name exists in the checkout
-the listener reads.
+Agent 7's notes were each ruled on before any code was written: fix or
+leave, and why. The fixes are live since 2026-12-31.
 
-Open, from agent 7: the notice covers a request that the listener has seen
-end before the press. It does not cover this window. The listener checks for
-a departed caller every 0.5 s. If the caller leaves in roughly the last half
-second before a press (the agent's report says about 0.4 s), the listener
-has not yet noticed. The press counts as the answer to the request that was on screen,
-no notice appears, and the next queued request goes up at once under the
-ordinary guard (a press within 0.4 s of a new request does nothing). The
-agent could not test a second press. In the runs where it closed a caller
-around the press, nothing was written for a caller that had left.
+| Note | Ruling |
+|---|---|
+| A tab inside a quoted table cell is stored | refused, as a line break in a cell already was: a plain reader sees other columns than were saved |
+| A very long word is cut mid-word | cut after a separator where there is one. A "word" that long has no space, so it is a list, and a cut inside `1200,1300` reads as two other numbers |
+| A value is shown at full float precision (2.4 as 2.4000000953674316) | the deck shows the shortest decimal that is the same 32-bit float, so two values that differ never look alike. The read-back still compares floats, and the write log keeps the long form |
+| Loopback and private addresses are sent to the deck for approval | refused before the owner is asked. The display refused them after the approval anyway, so the ask was for a page that could not open |
+| The "no such file" answer tells whether a parameter file name exists | left. The name is looked up in the export, which it can list anyway |
+| A caller that leaves in the last half second before a press is not noticed | on a yes, the listener looks once more. If the caller has gone, the press ends as withdrawn, with the notice, and what waited behind it is dropped |
 
 ## What the tests got wrong or could not see
 
@@ -365,8 +366,158 @@ around the press, nothing was written for a caller that had left.
   answer. A seventh was then pointed at what no agent had attacked, and got
   nothing across. It tried the deck notice and the lock. It could make no
   state write fail, so that handling was not exercised. Its report names no
-  try at the PIN record or at a failed page build. No audit has read these
-  fixes yet. They have tests that fail without them, and the VM replay.
+  try at the PIN record or at a failed page build. The second audit read these
+  fixes a day later (see [After the switch](#two-more-audits)). They have tests that fail without them, and the VM replay.
+
+## After the switch
+
+Two days of work after the page above was written. The second audit's
+fixes went live on 2026-12-30, the rest on 2026-12-31.
+
+### The login moved out of the jail
+
+This was the largest thing the first design left. A login credential
+inside a jail that has the open internet can leak with no escape at all.
+
+The jail now holds a placeholder and an address. The shape:
+
+- **A listener on the jail's own loopback, made from outside.** Each jail
+  has a network namespace of its own. Before anything in it runs, the
+  listener enters that namespace, binds a port on its loopback and hands
+  the listening socket out. A socket belongs to the namespace it was made
+  in, whoever holds it. So the relay, outside, accepts connections that
+  only that jail can make. Measured in the test VM: the host's loopback,
+  its LAN address and its VPN address refuse; a second jail is refused;
+  binding the port again from inside fails.
+- **One small relay a conversation,** standard library only, in a sandbox
+  of its own: no home directory, an empty environment, a system call
+  filter, limits on processes, files and memory. It gets the credential on
+  its standard input, never in an argument, a variable or a file.
+- **It forwards two paths to one fixed host.** The request line is written
+  anew from constants, so no byte of the target comes from the jail.
+  Headers pass by an open list and the rest is dropped. The body is copied
+  and never parsed. A liveness probe is answered by the relay itself.
+  Anything else gets a 404 and is not sent on. No redirect is followed.
+- **It fails closed.** If the relay cannot start, the jail does not. If
+  the relay ends first, the listener ends the jail. There is no way back to
+  a credential inside.
+
+What the CLI (2.1.358) does behind a base URL was measured before the
+design was fixed. Model turns, subagents, web search, the fetch tool's
+summary and auto mode's classifier all go to the base URL. Feature flags
+and telemetry go straight to the vendor with the placeholder. A stand-in
+for the vendor refused those, and every tool still worked. One trap: the variable that turns
+off nonessential traffic also turns off feature flags, and with them,
+behind a base URL, auto mode's check. Shell, web search, web fetch and
+subagent calls were then all refused.
+The first probe had that variable set and used no tool, so it did not see
+it.
+
+A hostile read of the built relay found no way to the credential and none
+to another host. It found one real fault, which stayed inside the jail.
+When the relay was stopped, a process in the jail that looped on `bind` took the freed port
+within milliseconds, in 20 of 20 jails in each of four ways of stopping it.
+A stand-in for the CLI then took that process's answer for the model's, in
+up to 12 of the 20. The fix: the listener keeps a duplicate of the
+listening socket until the jail's whole process group is gone. A
+listening socket lives as long as one descriptor of it does, so the port
+is never free while anything of the jail runs. After it: none in 80, and a
+replay case holds it.
+
+On the host, with the real CLI: the CLI held the placeholder, a command it
+ran saw no credential at all, and the relay served 14 requests and refused
+none.
+
+What is left is stated under "Known and left": a steered session can still
+make model calls while its jail is up. It cannot take the credential away.
+
+### Records from a repository that collaborators can change
+
+One aircraft's records moved to a repository the owner shares with
+collaborators. The rule on the box: nothing a collaborator pushed is run,
+deployed or read as an instruction until the owner accepts a commit. A
+local ref holds the accepted commit, and the deploy scripts refuse when
+the checkout is not at it.
+
+The assistant's export follows the same rule. It reads a listed part of
+that repository at the accepted commit and at no other. The repository's
+tools and its host records are left out. The never-write list for that
+aircraft's board is a reviewed copy on the trusted side, and a check warns
+when it and the accepted file part ways. With no accepted commit the
+assistant gets nothing from the repository, and says so once.
+
+The third audit found the gap in that: accepting a commit is a review of
+what it says, not of its shape. A commit with one path about 1,350 folders
+deep jammed the export until its directory was deleted by hand, and
+reverting the commit did not heal it. The fix is a cap before anything is
+written (32 folders deep, 20,000 folders in all; the real trees reach 10
+and 137) and a removal that takes any tree apart without recursion.
+
+### Two more audits
+
+The second audit, deferred when this page was written, ran on the live
+code on 2026-12-30. The third ran a day later on the branch that held the
+second's fixes, the relay and the shared repository.
+
+| Audit | Confirmed | Worst | What they were |
+|---|---|---|---|
+| Second | 9 | 2 medium | Mostly older than the last pass of fixes, around the deck and the microphone. The deck's one key thread started the capture itself and read no keys meanwhile: a press made in that time waited in the buffer and could approve a request that did not exist yet, and a hold to lock could be read as a tap. A dead capture process left the keys arming with nothing recording |
+| Third | 7 | 4 low | The deep tree above. A thread that could not start just after a jail's gate opened left a jail no lock ended. Two faults in the key the owner holds to talk, both from the second audit's fixes. Three rare orderings around a lock or a new conversation, one mechanism |
+
+None of the third audit's gave a confined process the credential, the
+flight controller or a way out. One of the second's two worst needed the owner's own
+press to land in a window of 0.4 s, or about 1.7 s with the microphone
+gone. The second audit's fix split the deck's work across threads, and
+that split is what let the assistant's spoken "Listening." be recorded
+into a held key. Its fix for the dead capture made a stuck talk key
+reachable. Both were found only because the fixes were audited.
+
+The third audit read the second's fixes, the relay, the shared repository
+and the rulings on agent 7's notes. Its own fixes have had the suites, the
+VM replay and the real CLI. They have not been audited.
+
+### A test suite that reached the live bench
+
+On 2026-12-31 the bench screen could not be woken. The cause was five
+weeks old.
+
+One check in the display's own test suite covers a lock that is never
+confirmed. It built a display controller with a fake compositor socket and
+left the browser's debugging port at the default. The default was the live
+kiosk's. After 15 seconds the real watchdog did what it is for and sent
+"close the browser" to that port. Every full run of the suite closed the
+live browser, about 29 seconds in, from 2026-11-22.
+
+Nobody noticed, because with the monitor awake the display restarts its
+browser in about two seconds. It showed only when the monitor was asleep.
+The display starts no browser while the output is off, and it refused a
+wake while its browser was down. No key on the deck could turn the screen
+on again; it was brought back by hand with a command to the compositor.
+
+It was found by lining up the system journal: the browser's unit ended
+first, the display noticed ten seconds later, six times in one afternoon,
+each about 29 seconds into a run of the suite. Then from both sides. One
+run logged the close and the browser's unit ended 0.09 s after. A run with
+connections to the live endpoints refused made exactly one attempt, to
+that port, and the browser lived.
+
+Three fixes:
+
+- A wake is allowed when the browser is down. Whatever ends the browser,
+  the deadlock was the fault.
+- The display's configuration has no live default. Building one without
+  naming the port and the socket is an error, and only the real service
+  supplies the live values.
+- A guard, imported first by every suite, refuses a connection to the live
+  compositor socket, the live display, the browser's port or the
+  listener's sockets, records it, and fails the run at exit. Refusing alone
+  was not enough: the code under test swallowed the error, and the suite
+  still passed. On the old test with only the guard added, the run failed
+  and named the line, and the live browser kept its process id.
+
+The guard does not follow every child process a suite starts. Children
+started as inline scripts or in isolated mode are outside it. None was
+seen aimed at a live endpoint; not all were audited.
 
 ## Known and left
 
@@ -398,27 +549,27 @@ marked "by the design he approved":
   pushed to a local repository in the VM. That is not a bound: a slow push
   would take longer.
 - Nothing caps the size of the working folder.
+- The kept transcripts of earlier conversations stay in one folder, all of
+  it visible inside. Giving each conversation its own was deferred, then
+  dropped on 2026-12-30: what carries over between conversations is the
+  notes and the repository, and the owner judged nothing of worth to be in
+  the transcripts.
+- A parameter set that comes from the shared repository can be planned and,
+  on APPROVE, written. It is read at a commit the owner accepted.
 
-Two more things are left that are not on the list above.
-The first is the largest thing left: the model's login token is inside
-the jail, in a file and in the CLI's environment, and the jail has the open
-internet, so leaking it needs no escape. As far as the records show, it is
-scoped to model calls. On 2026-12-30 the owner chose to move it out: a
-relay outside the jail adds the token to the model calls, and the jail
-holds only the relay's address. That is planned, not built, and whether the
-CLI supports it with a subscription token is not yet tested.
-
-The second: the confined side can lock the bench through its own socket.
-That is a nuisance, not a way out.
+Two more things are left that are not on the list above. The first: a
+steered session can make model calls through the relay for as long as its
+jail is up. The credential itself is out of its reach (see
+[After the switch](#the-login-moved-out-of-the-jail)). The second: the
+confined side can lock the bench through its own socket. That is a
+nuisance, not a way out.
 
 Deferred:
 
-- **One folder a conversation** for the kept transcripts, with only that one
-  mounted, so earlier conversations stay out of its sight.
-- **A second quick audit** of what changed after the first. As of
-  2026-12-30, after the switch, it has not run. The approval, lock and
-  state-write changes are still unaudited, though one agent has now attacked
-  them, within the limits above.
+- **An audit of the third audit's fixes,** of the wake fix and of the test
+  guard. As of 2026-12-31 it has not run. The third audit's fixes have had
+  the suites, the VM replay and the real CLI. The wake fix and the guard
+  came after the replay and have had the suites only.
 
 ## What to take from it
 
@@ -441,3 +592,12 @@ Deferred:
 7. **Show the person what changed under their hand.** A prompt that
    replaces another needs to say so, and to wait.
 8. **Say what was not tested,** in the same place as what passed.
+9. **A fix is a change.** Two of the third audit's seven findings were
+   brought in, or made reachable, by the fixes for the second. Audit the
+   fixes, and say so while that has not happened.
+10. **A test must not be able to reach the live thing.** Give the code no
+    live default to forget, and fail the run when a suite connects to a
+    live endpoint. Refusing the connection is not enough where the code
+    under test swallows the error.
+11. **Keep the credential on the trusted side.** Hand the confined side
+    something it can use while it runs and cannot carry away.

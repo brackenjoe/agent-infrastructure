@@ -7,7 +7,10 @@
 # execution safety"). Runs one command under bubblewrap (/usr/bin/bwrap)
 # for namespaces, mounts and
 # environment, inside `systemd-run --user --scope` for cgroup limits, with
-# prlimit for the per-file size. Needs the AppArmor profile
+# prlimit for the per-file size, and since 2026-12-30 through the exec shim
+# tools/security-audit-seccomp.py, which loads a seccomp filter (what it
+# denies: its header), joins a new session keyring and sets the core limit.
+# Needs the AppArmor profile
 # /etc/apparmor.d/bwrap-userns-restrict on Ubuntu 24.04, or bwrap cannot
 # start (run then exits 125).
 #
@@ -15,7 +18,8 @@
 #   tools/security-audit-sandbox.sh selfcheck
 #   tools/security-audit-sandbox.sh defaults
 #
-# run        runs CMD with no network (loopback only), a cleared environment,
+# run        runs CMD with no network (loopback only), the seccomp filter and a
+#            session keyring of its own, a cleared environment,
 #            TARGET, VENV and SCRATCH read-only at their own real paths, the
 #            host /usr and a short list of /etc files read-only, /dev (its
 #            own tmpfs, remounted read-only; the null, zero, random devices
@@ -54,6 +58,16 @@
 #            bound path and compares device and inode with the checked
 #            directory's; a mismatch exits 125 ("mounted is not the checked
 #            directory") and CMD never starts.
+#            systemd-run, and so prlimit, the shim and bwrap (pid 1 inside,
+#            whose /proc/1/environ CMD can read), start from a cleared
+#            environment: PATH=/usr/bin:/bin, LANG=C.UTF-8 and the caller's
+#            XDG_RUNTIME_DIR (systemd-run --user needs it); systemd adds
+#            INVOCATION_ID.
+#            LeakSanitizer cannot run under the filter (--env
+#            ASAN_OPTIONS=detect_leaks=0), and strace and gdb cannot trace.
+#            The shim must be a regular file beside this script, owned by
+#            this user, readable and not a symlink; else, or if it fails,
+#            exit 125 and nothing runs.
 #            Exit: CMD's status; 125 if the sandbox could not start or the
 #            guard found a bound path that is not the checked directory or
 #            CMD does not exist or is not executable ("cannot run CMD"); 137 if
@@ -63,9 +77,12 @@
 #            is preceded by a newline, so it begins a line; a target can still
 #            print lines that look like the wrapper's, and the exit status is
 #            authoritative.
-# selfcheck  one run per control (24) against a scratch directory under the
+# selfcheck  one run per control (36) against a scratch directory under the
 #            cache: network, environment, each write path, each limit, user
-#            namespaces, the descriptor fds, the refusals (scratch write bits
+#            namespaces, ten denied classes of the seccomp filter, the core
+#            limit (a caller's hard limit of 0 included), the launch
+#            environment, the
+#            descriptor fds, the refusals (scratch write bits
 #            included), limit-attribution (limit phrases in a CMD argument and
 #            an --env value must give exit 0 and no limit note: the reason
 #            for a kill is read from systemd's structured MESSAGE_ID and
@@ -82,6 +99,8 @@ set -uo pipefail
 export LC_ALL=C
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SELF="$(readlink -f "$0")"
+# The seccomp filter and exec shim bwrap starts through.
+SHIM="${SELF%/*}/security-audit-seccomp.py"
 
 # The settled defaults.
 DEF_MEM=512     # MiB, cgroup MemoryMax (swap 0)
@@ -348,8 +367,16 @@ cmd_run() {
   if [ -e "$W" ] && [ ! -d "$W" ]; then refuse "$W exists and is not a directory"; fi
   if [ ! -e "$W" ]; then mkdir -- "$W" 2>/dev/null || refuse "cannot create $W"; fi
 
-  # bwrap arguments.
+  # Without its seccomp shim the sandbox does not start.
+  if [ ! -f "$SHIM" ] || [ -L "$SHIM" ] || [ ! -O "$SHIM" ] || [ ! -r "$SHIM" ]; then
+    echo "sandbox: seccomp shim missing, unreadable, a symlink or not owned by this user: $SHIM; nothing run" >&2
+    return 125
+  fi
+
+  # bwrap arguments. --seccomp comes first: the shim replaces the token after
+  # the first --seccomp with the filter's descriptor number.
   local -a bw=(
+    --seccomp "@SECCOMP_FD@"
     --unshare-user --unshare-ipc --unshare-pid --unshare-net --unshare-uts --unshare-cgroup
     --disable-userns --die-with-parent --new-session --cap-drop ALL --hostname sandbox
     --clearenv
@@ -408,13 +435,19 @@ cmd_run() {
   cap_stream "$tmp/err" $((OUTMAX * 1024)) stderr >&2 &
   cap2=$!
 
+  # The launch chain starts from a cleared environment: bwrap's pid 1 inside
+  # keeps the one it was started with, and CMD can read /proc/1/environ.
+  # XDG_RUNTIME_DIR is how systemd-run --user finds the user manager.
+  local -a launch=(/usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8)
+  [ -z "${XDG_RUNTIME_DIR:-}" ] || launch+=("XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR")
+
   t0=${EPOCHREALTIME/./}
   # stdin is passed through explicitly: a background job would get /dev/null.
-  systemd-run --user --scope --quiet --unit="$unit" \
+  "${launch[@]}" systemd-run --user --scope --quiet --unit="$unit" \
     -p "MemoryMax=${MEM}M" -p MemorySwapMax=0 -p "TasksMax=$PIDS" \
     -p "CPUQuota=$((CPU * 100))%" -p "RuntimeMaxSec=$WALL" -p KillSignal=SIGKILL \
-    -- prlimit --fsize=$((FSIZE * 1048576)) --core=0 --nofile=1024 \
-    -- /usr/bin/bwrap "${bw[@]}" -- /usr/bin/sh -c "$GUARD" sh "${guard_args[@]}" -- "$@" \
+    -- prlimit --fsize=$((FSIZE * 1048576)) --nofile=1024 \
+    -- /usr/bin/python3 -I "$SHIM" -- /usr/bin/bwrap "${bw[@]}" -- /usr/bin/sh -c "$GUARD" sh "${guard_args[@]}" -- "$@" \
     <&0 >"$tmp/out" 2>"$tmp/err" 3>"$tmp/status" &
   cmdpid=$!
   wait "$cmdpid"; st=$?
@@ -451,7 +484,7 @@ cmd_run() {
     note "killed by signal $((st - 128)) with no exit status, and the journal names no limit"; code=137
   else
     if ! grep -q '"child-pid"' "$tmp/status"; then
-      note "bwrap never started: systemd-run --user failed (see its message above). It needs a systemd user manager and XDG_RUNTIME_DIR: under su or sudo -u, run loginctl enable-linger USER and export XDG_RUNTIME_DIR=/run/user/$(id -u), or log in normally"
+      note "bwrap never started: the seccomp shim $SHIM or systemd-run --user failed (see the message above). systemd-run needs a systemd user manager and XDG_RUNTIME_DIR: under su or sudo -u, run loginctl enable-linger USER and export XDG_RUNTIME_DIR=/run/user/$(id -u), or log in normally"
     else
       note "setup failed; $HINT"
     fi
@@ -689,6 +722,143 @@ sys.exit(1 if open_fds else 0)
 EOF
 )
 
+# The seccomp probes. Each makes the denied call and an allowed neighbour, prints
+# both results as errno numbers (0: the call succeeded) and exits 0 only if the
+# denied call got the filter's errno. The arguments are chosen so that without
+# the filter the answer is a different one.
+PY_SC=$(cat <<'EOF'
+import ctypes, errno, os, socket, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+def call(nr, *args):
+    ctypes.set_errno(0)
+    a = [ctypes.c_long(x) if isinstance(x, int) else x for x in args]
+    return 0 if libc.syscall(ctypes.c_long(nr), *a) >= 0 else ctypes.get_errno()
+def sock(*args):
+    try:
+        socket.socket(*args).close()
+        return 0
+    except OSError as e:
+        return e.errno
+def done(denied, want, allowed):
+    print("denied: %s; allowed: %s" % (" ".join("%s=%s" % kv for kv in denied), " ".join("%s=%s" % kv for kv in allowed)))
+    sys.exit(0 if all(v == want for _, v in denied) and all(v == 0 for _, v in allowed) else 1)
+EOF
+)
+# keyctl(KEYCTL_GET_KEYRING_ID, session), add_key and request_key in the session
+# keyring; argv[1] names a key the starter holds, which /proc/keys must not show.
+PY_SC_KEYRING=$(cat <<'EOF'
+denied = [("keyctl", call(250, 0, -3, 0)), ("add_key", call(248, b"user", b"sa-inside", b"x", 1, -3)),
+          ("request_key", call(249, b"user", b"sa-no-such-key", None, 0))]
+seen = sys.argv[1] in open("/proc/keys").read()
+done(denied, errno.EPERM, [("starter-key-hidden", 1 if seen else 0)])
+EOF
+)
+# The starter: a new session keyring holding one key that only its possessor may
+# view (KEYCTL_SETPERM 0x3f000000; a default user key is listed in /proc/keys
+# for every process of the uid, possessed or not), shown by /proc/keys here (else
+# exit 3, the control is broken), then exec of the sandbox from under it.
+PY_SC_STARTER=$(cat <<'EOF'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+libc.syscall.restype = ctypes.c_long
+name = sys.argv[1]
+def sc(*args):
+    r = libc.syscall(*[ctypes.c_long(x) if isinstance(x, int) else x for x in args])
+    if r < 0:
+        sys.stderr.write("control: a keyring call failed: %s\n" % os.strerror(ctypes.get_errno()))
+        sys.exit(3)
+    return r
+sc(250, 1, 0)
+sc(250, 5, sc(248, b"user", name.encode(), b"x", 1, -3), 0x3f000000)
+if name not in open("/proc/keys").read():
+    sys.stderr.write("control: the starter's key was not made or is not in /proc/keys\n")
+    sys.exit(3)
+os.execv(sys.argv[2], sys.argv[2:])
+EOF
+)
+PY_SC_VSOCK=$(cat <<'EOF'
+done([("AF_VSOCK", sock(40, socket.SOCK_STREAM))], errno.EAFNOSUPPORT, [("AF_UNIX", sock(socket.AF_UNIX, socket.SOCK_STREAM))])
+EOF
+)
+# unshare(CLONE_NEWUSER), with unshare(CLONE_FILES) allowed. Without the filter
+# --disable-userns answers ENOSPC.
+PY_SC_UNSHARE=$(cat <<'EOF'
+done([("unshare-newuser", call(272, 0x10000000))], errno.EPERM, [("unshare-files", call(272, 0x400))])
+EOF
+)
+# clone3(NULL, 0): EINVAL without the filter. fork (libc's clone) stays.
+PY_SC_CLONE3=$(cat <<'EOF'
+r = call(435, 0, 0)
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+done([("clone3", r)], errno.ENOSYS, [("fork", os.waitpid(pid, 0)[1])])
+EOF
+)
+# PTRACE_ATTACH to a pid that cannot exist: ESRCH without the filter.
+PY_SC_PTRACE=$(cat <<'EOF'
+done([("ptrace", call(101, 16, 2**30, 0, 0))], errno.EPERM, [("kill-0", call(62, os.getpid(), 0))])
+EOF
+)
+# pidfd_getfd of this process's own stdout: succeeds without the filter.
+PY_SC_PIDFD=$(cat <<'EOF'
+pfd = os.pidfd_open(os.getpid())
+done([("pidfd_getfd", call(438, pfd, 1, 0))], errno.EPERM, [("dup", call(32, 1))])
+EOF
+)
+# io_uring_setup(1, zeroed params): succeeds without the filter.
+PY_SC_IOURING=$(cat <<'EOF'
+params = ctypes.create_string_buffer(120)
+done([("io_uring_setup", call(425, 1, params))], errno.EPERM, [("epoll_create1", call(291, 0))])
+EOF
+)
+# bpf with a command number that does not exist: EINVAL without the filter.
+PY_SC_BPF=$(cat <<'EOF'
+attr = ctypes.create_string_buffer(8)
+done([("bpf", call(321, 9999, attr, 8))], errno.EPERM, [("getpid", call(39))])
+EOF
+)
+# ioctl(TIOCSETD) on /dev/null: ENOTTY without the filter, and no line
+# discipline is loaded either way. TCGETS is not in the list.
+PY_SC_TIOCSETD=$(cat <<'EOF'
+fd = os.open("/dev/null", os.O_RDWR)
+buf = ctypes.create_string_buffer(64)
+tcgets = call(16, fd, 0x5401, buf)
+done([("TIOCSETD", call(16, fd, 0x5423, buf))], errno.EPERM, [("TCGETS-reaches-the-driver", 0 if tcgets == errno.ENOTTY else tcgets)])
+EOF
+)
+# getpid under its x32 number: ENOSYS (or the pid) without the filter.
+PY_SC_X32=$(cat <<'EOF'
+done([("x32-getpid", call(0x40000000 | 39))], errno.EPERM, [("getpid", call(39))])
+EOF
+)
+
+# Every /proc/PID/environ readable inside. The control is that pid 1's is read
+# and holds the fixed launch PATH; the caller's canary must be in none of them,
+# and pid 1 must hold no name beyond the launch environment's.
+PY_LAUNCH_ENV=$(cat <<'EOF'
+import glob, sys
+seen, leaked, pid1 = 0, [], b""
+for path in glob.glob("/proc/[0-9]*/environ"):
+    try:
+        data = open(path, "rb").read()
+    except OSError:
+        continue
+    seen += 1
+    if path == "/proc/1/environ":
+        pid1 = data
+    if b"SA_SELFCHECK_CANARY" in data:
+        leaked.append(path)
+env = dict(e.split(b"=", 1) for e in pid1.split(b"\0") if b"=" in e)
+extra = sorted(k.decode() for k in set(env) - {b"PATH", b"LANG", b"XDG_RUNTIME_DIR", b"INVOCATION_ID"})
+read_ok = env.get(b"PATH") == b"/usr/bin:/bin"
+print("read %d environ files; pid 1 read: %s; canary in: %s; unexpected names in pid 1: %d"
+      % (seen, "yes" if read_ok else "NO", ",".join(leaked) or "none", len(extra)))
+sys.exit(0 if read_ok and not leaked and not extra else 1)
+EOF
+)
+
 cmd_selfcheck() {
   local base
   mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}" || { FAIL "setup  cannot make the cache directory"; return 1; }
@@ -735,7 +905,9 @@ cmd_selfcheck() {
 
   local -a names=(exit-status net-public net-interfaces loopback env write-home
     write-target write-root write-dev write-scratch home-hidden memory wall fsize disk
-    pids cpu userns fds cannot-run refusals bind-race limit-attribution)
+    pids cpu userns keyring vsock unshare-userns clone3 ptrace pidfd-getfd io-uring bpf
+    tiocsetd x32 core-limit
+    launch-env fds cannot-run refusals bind-race limit-attribution)
   local n
 
   # start
@@ -864,19 +1036,57 @@ cmd_selfcheck() {
   if [ "$(nproc)" -lt 2 ]; then FAIL "cpu  untestable on one CPU"
   elif ctl_py cpu "$PY_CPU" --cpu 1 --wall 20 -- ; then OK "cpu  two 3 s busy loops under --cpu 1: $(one "$o") (under 4.5 s)"; fi
 
-  # userns. Measured 2026-11-04 on Ubuntu 24.04 (kernel 6.8, bwrap
-  # 0.9.0-1ubuntu0.3, --disable-userns): `run -- /usr/bin/unshare --user
-  # /usr/bin/true` exits 1 with `unshare: unshare failed: No space left on
-  # device` (ENOSPC, max_user_namespaces is 0 inside). Only that refusal
-  # passes; a missing unshare (rc 126/127) or any other failure does not.
+  # userns. Since 2026-12-30 the seccomp filter answers first, with EPERM;
+  # before it this control read bwrap's --disable-userns refusal (ENOSPC),
+  # which it no longer shows: that flag stays as the second layer. Only the
+  # EPERM refusal passes; a missing unshare (rc 126/127) or any other failure
+  # does not.
   if [ ! -x /usr/bin/unshare ]; then
     FAIL "userns  /usr/bin/unshare is missing or not executable on the host"
   else
     sbx -- /usr/bin/unshare --user /usr/bin/true
-    if [ "$rc" -eq 1 ] && grep -qx 'unshare: unshare failed: No space left on device' <<<"$e"; then
-      OK "userns  unshare --user refused inside (rc=1, ENOSPC)"
-    else FAIL "userns  unshare --user rc=$rc, want rc=1 and 'unshare failed: No space left on device'; $(one "$e")"; fi
+    if [ "$rc" -eq 1 ] && grep -qx 'unshare: unshare failed: Operation not permitted' <<<"$e"; then
+      OK "userns  unshare --user refused inside (rc=1, EPERM)"
+    else FAIL "userns  unshare --user rc=$rc, want rc=1 and 'unshare failed: Operation not permitted'; $(one "$e")"; fi
   fi
+
+  # seccomp: one control per denied class. keyring is run from under a starter
+  # that holds a key in a session keyring of its own (the calls, and the join).
+  local kname="sa-selfcheck-starter-$$-$RANDOM"
+  o="$(/usr/bin/python3 -I -c "$PY_SC_STARTER" "$kname" "$SELF" run --target "$target" --scratch "$scratch" "${LIM[@]}" \
+    -- "$PYBIN" -I -c "$PY_SC"$'\n'"$PY_SC_KEYRING" "$kname" 2>"$base/err")"; rc=$?
+  e="$(cat "$base/err")"
+  if [ "$rc" -eq 0 ]; then OK "keyring  $(one "$o") (EPERM; the starter's key, seen outside, is not)"
+  else FAIL "keyring  rc=$rc; $(one "$o") $(one "$e")"; fi
+  # sc_ctl NAME PY SAYS: one seccomp probe inside, ok line ends with SAYS.
+  sc_ctl() {
+    if ctl_py "$1" "$PY_SC"$'\n'"$2" -- ; then OK "$1  $(one "$o") ($3)"; fi
+  }
+  sc_ctl vsock          "$PY_SC_VSOCK"    EAFNOSUPPORT
+  sc_ctl unshare-userns "$PY_SC_UNSHARE"  EPERM
+  sc_ctl clone3         "$PY_SC_CLONE3"   ENOSYS
+  sc_ctl ptrace         "$PY_SC_PTRACE"   EPERM
+  sc_ctl pidfd-getfd    "$PY_SC_PIDFD"    EPERM
+  sc_ctl io-uring       "$PY_SC_IOURING"  EPERM
+  sc_ctl bpf            "$PY_SC_BPF"      EPERM
+  sc_ctl tiocsetd       "$PY_SC_TIOCSETD" EPERM
+  sc_ctl x32            "$PY_SC_X32"      EPERM
+
+  # core-limit: (1, 1) inside; a caller whose hard limit is 0 keeps (0, 0),
+  # which the shim cannot raise, and the sandbox still starts.
+  local py_core='import resource; print(resource.getrlimit(resource.RLIMIT_CORE))'
+  local core_want="(1, 1)" core_got core_rc
+  [ "$(ulimit -H -c)" != 0 ] || core_want="(0, 0)"
+  sbx -- "$PYBIN" -I -c "$py_core"
+  core_got="$o"; core_rc=$rc
+  o="$(ulimit -S -c 0 && ulimit -H -c 0 && "$SELF" run --target "$target" --scratch "$scratch" "${LIM[@]}" -- "$PYBIN" -I -c "$py_core" 2>"$base/err")"; rc=$?
+  if [ "$core_rc" -eq 0 ] && [ "$core_got" = "$core_want" ] && [ "$rc" -eq 0 ] && [ "$o" = "(0, 0)" ]; then
+    OK "core-limit  inside $core_got; with the caller's hard limit 0 it starts, inside (0, 0)"
+  else FAIL "core-limit  rc=$core_rc inside '$core_got' (want $core_want); hard limit 0: rc=$rc '$(one "$o")' $(one "$(cat "$base/err")")"; fi
+
+  # launch-env: the caller's environment (the canary exported above) is in no
+  # /proc/PID/environ inside.
+  if ctl_py launch-env "$PY_LAUNCH_ENV" -- ; then OK "launch-env  $(one "$o")"; fi
 
   # fds: bwrap's status fd must not reach the target, or it could forge exit-code.
   if ctl_py fds "$PY_FDS" -- ; then OK "fds  $(one "$o")"; fi

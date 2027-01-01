@@ -1,13 +1,13 @@
 # The security-audit harness
 
 The `security-audit-*` scripts, the hook `audit-agent-guard.py` and their
-three tests in [`tools/`](../tools/) are the harness the
+four tests in [`tools/`](../tools/) are the harness the
 [reference build](reference-build.md#under-evaluation) uses to run
 [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
 (MIT) with its target's code under an OS-enforced sandbox. They are copied
 unedited from the maintainer's live repo at each publish and are a
-reference implementation: the sandbox and the promote tool stand on their
-own; the run, briefs and finish scripts assume the live repo's layout and
+reference implementation: the sandbox, with `security-audit-seccomp.py` beside it, and the promote
+tool stand on their own; the run, briefs and finish scripts assume the live repo's layout and
 are there to read and adapt.
 
 Tested on Ubuntu 24.04 (kernel 6.8) with bubblewrap 0.9.0, systemd 255 and
@@ -17,7 +17,9 @@ Python 3.12.
 
 | File | What it does |
 |---|---|
-| `security-audit-sandbox.sh` | Runs one command under bubblewrap inside a `systemd-run --user --scope`: no network but an isolated `lo`, a cleared environment, the target, an optional venv and the agent's scratch directory read-only, the host's `/usr` and a short list of `/etc` files read-only, one size-capped tmpfs as the only writable place, not kept. The scope caps memory (no swap), CPU, tasks and wall clock; `prlimit` caps file size; stdout and stderr are each capped. `selfcheck` runs each of 24 controls: the containment ones with an attempt that must be refused, the rest (start, exit status, loopback, environment with a canary that must be absent) with a run that must succeed, and an unrunnable command must exit 125. |
+| `security-audit-sandbox.sh` | Runs one command under bubblewrap inside a `systemd-run --user --scope`: no network but an isolated `lo`, a seccomp filter, a session keyring of its own, a cleared environment, the target, an optional venv and the agent's scratch directory read-only, the host's `/usr` and a short list of `/etc` files read-only, one size-capped tmpfs as the only writable place, not kept. The scope caps memory (no swap), CPU, tasks and wall clock; `prlimit` caps file size; stdout and stderr are each capped. `selfcheck` runs each of 36 controls: the containment ones with an attempt that must be refused, the rest (start, exit status, loopback, environment with a canary that must be absent) with a run that must succeed, and an unrunnable command must exit 125. |
+| `security-audit-seccomp.py` | The seccomp filter and the small program the sandbox starts bubblewrap through (since 2026-12-30). It joins a new session keyring, sets the core-file limit so that a piped crash handler is skipped, writes the filter to a memory file and hands bubblewrap its descriptor. If any step fails, nothing runs (exit 125). Standard library only; x86_64 only. What the filter denies is stated exactly in its header. Not run by hand. |
+| `test-security-audit-seccomp.py` | Offline test of the filter and the shim: the verdict for every rule, the system call numbers against the kernel's header, the fail-closed cases. Where the bench jail's own filter is present it also fails on a difference between the two that nobody decided; elsewhere that part is skipped. |
 | `security-audit-promote.py` | Copies a file from an agent's scratch to its kept `artifacts/`: retained directory descriptors, no-follow walks, `fstat` before and after, exclusive creation; refuses symlinks, hard links, FIFOs, sockets, devices, changing or oversized files, any name that is not on the run's list, and always the names Claude Code, git or Python act on, such as `CLAUDE.md`, `.gitignore` and `conftest.py`. Standard library only. `selfcheck` plants each refused kind it can make without root and checks the device case against `/dev/null`. It is the promotion step the briefs name; nothing stops an agent with a shell copying into `artifacts/` another way. |
 | `security-audit-run.sh` | The mechanical half of a run: set up a detached worktree and output directory, install the skill for the run, validate and check the output, land the reports, tear down. `check` and `land` refuse an artifact whose name is not on the run's list. `check` takes 40-hex and 64-hex commit ids, so a SHA-256 target repository works. |
 | `test-security-audit-run.sh` | Offline test of the run script against a throwaway fixture repo. Needs the skill (below), the guard, git, jq, node and python3. |
@@ -49,17 +51,33 @@ it (a browser profile, say) is accepted as a target.
 
 What it does not cover:
 
-- **The kernel.** Target code runs on the host kernel with its full system
-  call surface; there is no seccomp filter. A kernel exploit is out of
+- **The kernel.** Target code runs on the host kernel. Since 2026-12-30 a
+  seccomp filter narrows what it can call, and it is a deny list, not an
+  allow list: everything it does not name still reaches the kernel. It
+  denies the keyring calls, `ptrace` and reading another process's memory
+  or descriptors, `bpf`, `io_uring`, `perf_event_open`, `userfaultfd`, the
+  `kexec` loads, file handles, making or entering a namespace, a few
+  `ioctl` requests that load kernel modules, and every socket family but
+  Unix, IPv4, IPv6 and route netlink. A kernel exploit is still out of
   scope. For code you believe is actively hostile, use a virtual machine.
+- **Tools that trace.** With `ptrace` denied, `strace` and `gdb` cannot
+  attach inside, and LeakSanitizer does not run: pass
+  `--env ASAN_OPTIONS=detect_leaks=0` for an AddressSanitizer build.
+- **Every run before the filter.** Until 2026-12-30 a sandboxed command
+  could use the session keyring of whatever started it, and could open a
+  `socket(AF_VSOCK)` although the sandbox had no network: neither is
+  something a namespace closes.
 - **A socket file already inside a bound directory.** The network is cut,
   but a Unix socket that exists under the target, venv or scratch can
   still be connected to; the read-only mount does not stop that. Don't
   point the sandbox at a directory holding live sockets.
-- **Your keyrings.** The command keeps your session and user kernel
-  keyrings (measured: `KEYCTL_DESCRIBE` on both succeeds inside); without a
-  seccomp filter that cannot be cut. Don't run audits from a session that
-  holds keys.
+- **Your keyrings, in part.** The command gets a new, empty session
+  keyring, and the filter refuses `keyctl`, `add_key` and `request_key`.
+  Measured by the selfcheck: a key the starting session holds, viewable by
+  its possessor only, does not show in `/proc/keys` inside, and the three
+  calls fail. A key that any process of your user may view is still listed
+  there by its description; its payload needs `keyctl`, which is denied.
+  Don't run audits from a session that holds keys. If the filter fails to load, nothing runs.
 - **Your terminal.** stdin is passed through, so a command run from a
   terminal can read what you type there. Redirect stdin from `/dev/null`
   when you don't mean to feed it.
