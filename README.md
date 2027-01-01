@@ -474,6 +474,7 @@ beats a lower `false` was measured on 2.1.351 only.
 
 ## What is in this repo
 
+- [Codex starter](starter-codex/): a project file to fill in and a trial task
 - `starter/`: the manager, builder, reviewer, rules and settings to start
   from (MIT-0)
 - `docs/`: the cloud walkthrough, the agent server, the agent as its own
