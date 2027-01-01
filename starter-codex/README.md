@@ -3,8 +3,8 @@
 Use this in a repository you control. Start with one small task.
 For the guided cloud setup, see [Codex in the cloud](../docs/codex-cloud.md).
 
-This example is covered by [CC BY 4.0](../LICENSE). When sharing an
-adaptation, credit the source, link the licence and mark your changes.
+This starter uses [MIT-0](LICENSE). Copy it into your own repository
+with no notice owed.
 
 ## Fit the file to the project
 
