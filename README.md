@@ -265,6 +265,8 @@ for.
 
 ## In Codex
 
+Already have a repository? [Start with the checks it runs today](docs/codex-existing.md).
+
 The cloud walkthrough has a Codex path:
 [Codex in the cloud](https://github.com/brackenjoe/agent-infrastructure/blob/2026.12.17.1/docs/codex-cloud.md)
 writes project instructions in `AGENTS.md`, adapted from the starter's
