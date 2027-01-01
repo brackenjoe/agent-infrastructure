@@ -58,12 +58,14 @@ response alone cannot show that a control blocked an action.
 
 ## A measured example of the distinction
 
-On 2027-01-01, Codex CLI 0.172.0-alpha.2 was run in a disposable Git
+On 2027-01-01, a Codex session under the contributor's account ran
+Codex CLI 0.172.0-alpha.2 in a Codex Cloud task. The maintainer has
+not reproduced this result. The session used a disposable Git
 repository with a separate empty Codex home. Each run used
 `codex debug prompt-input 'Describe the project'` at the root. The
 command comes from that build's `codex debug prompt-input --help`.
-We looked for a unique sentence from the example and a separate marker
-from the override in the JSON output.
+The session checked for a unique sentence from the example and a
+separate marker from the override in the JSON output.
 
 | Files present | Example sentence | Override marker |
 |---|---|---|
