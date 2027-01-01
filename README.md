@@ -63,6 +63,8 @@ the agents and the reasons for each.
    repository: one transcript audit here counted 39 briefs that pointed
    at scratch files deleted later. [`examples/brief-and-report.md`](examples/brief-and-report.md)
    is a real brief and report.
+   For a worked example with two sessions, see
+   [ChatGPT and Codex](docs/chatgpt-codex-workflow.md).
 4. **A cold read before anything leaves.** New or rewritten public prose,
    a rule change, and any claim about security or permissions get one
    round from `reviewer`, an agent with none of the drafting context that
