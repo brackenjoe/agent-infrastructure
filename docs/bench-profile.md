@@ -18,6 +18,11 @@ check (the real `claude`, started as the listener starts it) passed on the
 branch's last code commit. After it, the owner's test at the bench, about
 25 minutes in the first live conversation, passed.
 
+**Added 2027-01-02:** two further audits and a review of their fixes, the
+bench try of one of them, the old code retired, a library's telemetry, and
+the checks run side by side. They are the last parts of
+[After the switch](#after-the-switch).
+
 **Added 2026-12-31:** [After the switch](#after-the-switch) covers what
 the next two days brought: the login moved out of the jail, records read
 from a repository that collaborators can change, two more audits, and a
@@ -431,6 +436,16 @@ none.
 What is left is stated under "Known and left": a steered session can still
 make model calls while its jail is up. It cannot take the credential away.
 
+**Replacing such a credential without logging everything out.** A
+long-lived token from `claude setup-token` can be ended alone, though the
+vendor's documents do not say how. In the account's list of sign-ins such a
+token is an entry of its own kind, with the time it was made. The order
+that works: keep the old token aside, save the new one, hear an answer on
+it, then log out that one entry. A call with the old token should then get
+a 401, "OAuth access token has been revoked", with every other sign-in
+untouched. Make that call and do not assume it: one report elsewhere has a
+token that still worked after it was removed from the list.
+
 ### Records from a repository that collaborators can change
 
 One aircraft's records moved to a repository the owner shares with
@@ -473,8 +488,8 @@ into a held key. Its fix for the dead capture made a stuck talk key
 reachable. Both were found only because the fixes were audited.
 
 The third audit read the second's fixes, the relay, the shared repository
-and the rulings on agent 7's notes. Its own fixes have had the suites, the
-VM replay and the real CLI. They have not been audited.
+and the rulings on agent 7's notes. Its own fixes were read by the fourth
+audit, below.
 
 ### A test suite that reached the live bench
 
@@ -519,6 +534,136 @@ The guard does not follow every child process a suite starts. Children
 started as inline scripts or in isolated mode are outside it. None was
 seen aimed at a live endpoint; not all were audited.
 
+### Two further audits, and a review of their fixes
+
+A fourth audit read what went live with the third's fixes, and a fifth read
+the fourth's. Both were quick passes in the sandbox, mostly against
+stand-ins for the deck, the screen and the browser; the fifth also ran a
+real headless browser and a real sandbox of the jail's kind.
+
+| Audit | Confirmed | Worst | What it found |
+|---|---|---|---|
+| Fourth | 8 | 1 low | Nothing that gives anyone anything. The fault the owner had actually met: after the monitor has slept, a right PIN was refused and had to be typed twice, because the browser died during the unlock. A cancelled command could come back joined to the next one |
+| Fifth | 6 | 1 medium | The fourth's fixes do what they promise. Older, and beside them: a request on the deck could lose its place as the one thing on the monitor while APPROVE still worked. A crashed page could leave the bench unlocked with every request refused. The rest is about what the owner is told when something fails half way. Two of the six have a part that the fourth's fixes brought in |
+
+**The medium one.** With two panes up and neither a page view, a request
+went full screen, and within two seconds the display's own keep-alive took
+the full screen away. The other pane, which can be text the assistant
+wrote, then stood beside the request. The listener looked at the screen
+once, before the key was armed. The fix has two halves and needs both: the
+display leaves the screen alone while a request holds it, and the listener
+looks again at the press and refuses when the request is not the one
+thing on the monitor. The first alone misses a browser that dies or
+updates. The second look runs on the request's own thread. The key thread
+only stores the yes, so a slow display cannot hold up a lock: with the
+display silent for 8 s, releasing the lock key to locked took 0.1 ms.
+
+**Then the fixes were read by two agents with none of the context, before
+they went live.** The reader of the approval path found no order of events
+in which a press counts as a wrong yes. Between them they found nine
+things wrong in the fixes or beside them. Three are worth the telling:
+
+- The fix for a false "The SD card is unmounted." proved that the
+  listener's own mount was gone. It did not prove that the card was
+  unmounted. Mounted again by anyone else, the card would have been called
+  safe to pull. The fix's own new test asserted the false sentence as the
+  correct one.
+- A new sentence, which tells the owner the outcome of an approved write
+  when the assistant's answer fails, kept only the last step of a turn. A
+  good write followed by a failed one said "Nothing was written."
+- The rule was that a lock is answered only when the screen is blank. It
+  looked at two flags. Another fix in the same pass added a third way of
+  closing the browser, which set neither.
+
+All nine were corrected, each with a check that failed first, and the set
+went live on 2027-01-02. Those corrections have had the suites, the VM
+replay and the real CLI, and no audit yet.
+
+### The PIN after a dark screen, tried at the bench
+
+The fourth audit's fix for the refused PIN was built against a stand-in
+browser, so it was not called done until the owner tried it. He left the
+bench locked until the monitor had been dark for 2 h 22 min, pressed a
+key and typed the PIN three seconds later. It was taken at once. The
+display had lost its windows at the wake, as before; it recovered 9 s
+later with the page he had left up.
+
+The fault under it is not understood yet. The browser sometimes loses its
+connection to the compositor when the monitor comes back after a long
+sleep, and the cause is still being investigated. The fix does not depend
+on the answer: an unlock that is committed answers yes and repairs the
+screen afterwards.
+
+A fault of the same family has a rule of its own now. If the monitor
+cannot be woken at all, every key press used to count as another wake and
+the PIN was never read. After one failed wake the next presses are PIN
+digits, until 60 seconds pass without one, so the bench can be unlocked
+blind. The failing press is never a digit, and wrong-PIN counting is
+unchanged.
+
+### The old way, retired
+
+The code for the assistant's own copy of the repository stayed in the tree
+after the switch, unused, as the way back. Once the owner was satisfied it
+came out: about 9,000 lines. Two things from that job generalise.
+
+- **Tag before you delete, and tag again if it moved.** The archive tag was
+  made at the switch. By the time of the removal the retired code had
+  changed (a test guard's import, newer probes), so the tag no longer held
+  it as it stood. A second tag was made first.
+- **Old tests cover live code.** Most of one suite exercised the retired
+  tools, and through them the secret scan that the new way still uses.
+  Those cases were moved to call the scan directly. Deleting the suite with
+  the code would have dropped them without a word.
+
+### A library that reports home
+
+The listener speaks through `onnxruntime` (1.31.1). Its own privacy file
+says telemetry is on by default in the official builds, Linux included,
+with a hash of a generated device id. It had been running that way inside
+a service. It was found by an agent listing what each test suite writes
+outside its own scratch directory, which is an odd place to find it and a
+cheap one. The switch is one environment variable in the service's unit,
+and the test runner sets it for every suite. Whether anything was sent
+before, and what, is not known.
+
+### Checks side by side
+
+The suites ran one at a time, behind a lock added a week earlier. The lock
+turned out to be a sentence copied from brief to brief, with no collision
+on record. Measured, the suites took 27 minutes of wall time for 23
+minutes of processor time on a machine with 20 threads: most of the checks
+wait, they do not compute.
+
+An agent listed, for each suite, everything it takes that is not its own:
+ports, socket paths, simulator instances, fixed paths, caches. All but one
+suite already had its own scratch and kernel-chosen ports. The one that
+did not, the display's integration test, was given a slot: a claim the
+kernel releases when the process ends, which sets its ports. Two unchanged
+copies run together had both failed; two changed ones both passed.
+
+| | before | after |
+|---|---|---|
+| The suites, with the integration test | 27 min, one after another (measured) | 464 s, all at once (measured) |
+| A full pass: the suites and the VM replay | about 57 min one after another (an estimate: 27 for the suites and about 30 for the replay) | 29 min with the replay beside the suites (measured twice; the replay is then the longer part) |
+
+The runner that starts them was itself reviewed before anyone relied on
+it, and the review found six ways it could report a pass that was not one:
+a suite that was missing, a failed count that was not the last line, a
+suite whose every check was skipped. It now fails on each, holds a minimum
+count per suite, and ends on one of three lines, so a reader of the last
+line alone is not misled.
+
+Running everything at once also found what running alone never had: a
+check that passes on an idle machine and fails on a busy one. It sampled a
+value on a timer and judged the samples after a wait, so a busy machine
+gave it one sample too many. A second failed under two copies of
+everything: a thread left running by an earlier check read the test's fake
+clock and moved it. Four more were found by looking for the shape, a
+wall-clock time judged against a bound, and now judge order or outcome. A
+check that depends on an idle machine will fail for someone once the
+default is side by side.
+
 ## Known and left
 
 Written down, not fixed. Each was accepted by the owner, except the two
@@ -556,6 +701,12 @@ marked "by the design he approved":
   the transcripts.
 - A parameter set that comes from the shared repository can be planned and,
   on APPROVE, written. It is read at a commit the owner accepted.
+- If the first build of the exports after a restart fails, the assistant
+  has no projects and parameter writes are refused until a later
+  conversation. It fails closed, and the listener says what happened.
+- A sentence the listener says only once can be cut if it comes within
+  about 0.4 s of a press of the talk key. The fix that works would stop
+  the owner's own stop key from silencing such a sentence.
 
 Two more things are left that are not on the list above. The first: a
 steered session can make model calls through the relay for as long as its
@@ -566,10 +717,9 @@ nuisance, not a way out.
 
 Deferred:
 
-- **An audit of the third audit's fixes,** of the wake fix and of the test
-  guard. As of 2026-12-31 it has not run. The third audit's fixes have had
-  the suites, the VM replay and the real CLI. The wake fix and the guard
-  came after the replay and have had the suites only.
+- **An audit of the fifth audit's fixes and their corrections.** As of
+  2027-01-02 it has not run. They have had a review by two readers with
+  none of the context, the suites, the VM replay and the real CLI.
 
 ## What to take from it
 
@@ -601,3 +751,15 @@ Deferred:
     under test swallows the error.
 11. **Keep the credential on the trusted side.** Hand the confined side
     something it can use while it runs and cannot carry away.
+12. **Have a fix read by someone with none of the context, before it goes
+    live.** Two such readers found nine faults in one round of fixes that
+    had passed every suite. A fix that proves the wrong thing passes its
+    own test.
+13. **A fix's own test can pin the fault.** One asserted a false sentence
+    as the correct one, and passed. Read a new test's expected words
+    against what the words mean to the person who hears them.
+14. **Run the checks side by side by default.** Find out what each takes
+    that is not its own, give the ones that collide a slot, and make one
+    at a time the exception that says why. Then review the runner: its
+    exit code is about to replace reading each suite.
+15. **Read the privacy file of what you put in a service.**
